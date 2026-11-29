@@ -275,14 +275,11 @@ object NbtSchemas {
             )
         }
         json.addProperty("id", entity.type.toString())
-        val uuid = java.util.UUID.fromString(entity.uuid)
+        val uuid = requireNotNull(normalizeUuid(entity.uuid)?.let(::uuidIntArray)) { "Invalid UUID: ${entity.uuid}" }
         json.add(
             "UUID",
             JsonArray().also { parts ->
-                parts.add((uuid.mostSignificantBits ushr 32).toInt())
-                parts.add(uuid.mostSignificantBits.toInt())
-                parts.add((uuid.leastSignificantBits ushr 32).toInt())
-                parts.add(uuid.leastSignificantBits.toInt())
+                uuid.forEach(parts::add)
             },
         )
         json.add("Pos", entity.position.toNbtArray())

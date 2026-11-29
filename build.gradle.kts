@@ -14,7 +14,7 @@ plugins {
 
 allprojects {
     group = "moe.afox.dpsandbox"
-    version = "1.1.1"
+    version = "1.2.0"
 }
 
 val mavenRepositoryBaseUrl = providers

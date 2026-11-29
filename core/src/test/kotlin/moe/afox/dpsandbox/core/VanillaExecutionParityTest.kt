@@ -129,6 +129,21 @@ class VanillaExecutionParityTest {
     }
 
     @Test
+    fun `plain function tag calls run every entry and continue the caller`() {
+        val pack = writeExecuteFunctionPack(Files.createTempDirectory("dps-plain-function-tag"))
+        Files.writeString(
+            pack.resolve("data/demo/function/caller.mcfunction"),
+            "function #demo:group\nscoreboard players add #condition checks 100",
+        )
+        val sandbox = createSandbox("26.3", listOf(pack))
+        sandbox.executeCommand("scoreboard objectives add checks dummy")
+
+        assertTrue(sandbox.checkCommand("function #demo:group").valid)
+        assertTrue(sandbox.runFunction("demo:caller").success)
+        assertEquals(111, sandbox.world.getScore("#condition", "checks"))
+    }
+
+    @Test
     fun `score mutations and failed reads propagate independent results`() {
         val sandbox =
             sandbox(
