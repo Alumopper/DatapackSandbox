@@ -60,6 +60,12 @@ class DpsCompletionEngine(
                     box.datapack.functions.keys
                         .mapResource("functions")
                 first == "trace" && context.wordIndex == 1 -> listOf("on", "off", "status").suggest("trace modes")
+                first == "cost" && context.wordIndex == 1 ->
+                    listOf("on", "off", "status", "format", "function", "tick", "load").suggest("cost actions")
+                first == "cost" && words.getOrNull(1) == "format" && context.wordIndex == 2 ->
+                    CostFormat.presetNames.suggest("cost formats")
+                first == "cost" && words.getOrNull(1) == "function" && context.wordIndex == 2 ->
+                    box.datapack.functions.keys.mapResource("functions")
                 first == "diff" && context.wordIndex == 1 -> listOf("last").suggest("diff targets")
                 first == "rerun" && context.wordIndex == 1 -> listOf("last").suggest("rerun targets")
                 first == "reset" && context.wordIndex == 1 -> listOf("world").suggest("reset targets")
@@ -193,7 +199,10 @@ class DpsCompletionEngine(
             }
         }
 
-        val suggestions = suggestions(buffer, cursor).take(6)
+        val costFormatCommand = context.first == "cost" && context.words.getOrNull(1) == "format"
+        if (costFormatCommand && context.wordIndex == 1) return " [preset|template]"
+        val candidates = suggestions(buffer, cursor)
+        val suggestions = if (costFormatCommand) candidates else candidates.take(6)
         if (suggestions.isEmpty()) return ""
 
         val values =

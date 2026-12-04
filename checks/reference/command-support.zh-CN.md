@@ -198,6 +198,7 @@ JSON text component 支持 `text`、`score`、`selector`、`translate`、`keybin
 | `inspect <target>` | `modeled` | [REPL 调试](/workflows/repl) |
 | `load` | `modeled` | [REPL 调试](/workflows/repl) |
 | `trace <on\|off\|status>` | `modeled` | [报告与可观测性](/reference/reports-observability) |
+| `cost <on\|off\|status\|format\|command>` | `modeled` | 使用 CostFuzzer 模型估算原版命令开销。 |
 | `diff last` | `modeled` | [REPL 调试](/workflows/repl) |
 | `rerun last` | `modeled` | [REPL 调试](/workflows/repl) |
 | `exit` | `modeled` | [REPL 调试](/workflows/repl) |

@@ -1,14 +1,17 @@
 package moe.afox.dpsandbox.cli
 
 import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.core.main
 import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.multiple
+import com.github.ajalt.clikt.parameters.options.convert
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.double
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.long
@@ -41,6 +44,7 @@ fun main(args: Array<String>) =
             ServeCommand(),
             CheckCommand(),
             RunCommand(),
+            CostCommand(),
             DiffCommand(),
             BenchmarkCommand(),
             LootCommand(),
@@ -64,10 +68,39 @@ class ReplCommand : CliktCommand(name = "repl") {
     private val packs by option("--pack", "-p").path(mustExist = true).multiple(required = true)
     private val watch by option("--watch").flag(default = false)
     private val unsupported by option("--unsupported").default("warn")
+    private val cost by option("--cost", "--estimate-cost", help = "Show estimated command cost on result lines.").flag()
+    private val costFormat by option(
+        "--cost-format",
+        metavar = "PRESET|TEMPLATE",
+        help = "Enable inline estimates and set their format. ${CostFormat.supportedFormats.replace('\n', ' ')}",
+    ).convert { spec ->
+        try {
+            CostFormat.parse(spec)
+        } catch (error: IllegalArgumentException) {
+            fail(error.message ?: "Invalid cost format")
+        }
+    }
+    private val costBundle by option("--cost-bundle").path()
+    private val costPython by option("--cost-python")
+    private val entities by option("--entities").int()
+    private val entityKind by option("--entity-kind").choice("marker", "armor_stand", "zombie", "player")
+    private val playerItems by option("--player-items", help = "Override the number of occupied player inventory slots.").int()
+    private val nbtSize by option("--nbt-size").int()
+    private val macroPool by option("--macro-pool").int()
+    private val advState by option("--adv-state")
 
     override fun run() {
+        if (playerItems?.let { it < 0 } == true) throw UsageError("--player-items must be nonnegative")
         try {
-            Repl(version, packs, watch, unsupportedFeatureMode = unsupportedFeatureMode(unsupported)).run()
+            Repl(version, packs, watch, unsupportedFeatureMode = unsupportedFeatureMode(unsupported))
+                .configureCost(
+                    cost || costFormat != null,
+                    costBundle,
+                    costPython,
+                    CostKnobs(entities, nbtSize, macroPool, advState, entityKind, playerItems),
+                    costFormat ?: CostFormat.DEFAULT,
+                )
+                .run()
         } catch (error: SandboxException) {
             println(ConsoleStyle.diagnostic(error.render()))
             exitProcess(ExitCodes.forException(error))
@@ -253,6 +286,7 @@ internal fun writeRunReportFile(
     beforeSnapshot: JsonObject,
     resourceSummary: ManifestResourceSummary,
     coverage: DatapackCoverageReport,
+    costEstimate: JsonObject? = null,
 ) {
     val json =
         JsonObject().also { report ->
@@ -261,6 +295,7 @@ internal fun writeRunReportFile(
             report.addProperty("gameTime", sandbox.world.gameTime)
             report.addProperty("commands", commandsExecuted)
             report.addProperty("entities", sandbox.world.entities.size)
+            costEstimate?.let { report.add("costEstimate", it) }
             report.add("assertionFailures", stringArray(assertionFailures))
             report.add(
                 "outputs",

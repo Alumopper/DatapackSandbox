@@ -13,6 +13,7 @@ object DpsCommandCatalog {
             command("player", "create or reuse a player"),
             command("event", "inject a player event"),
             command("trace", "toggle command trace printing"),
+            command("cost", "estimate command cost or configure inline estimates"),
             command("diff", "inspect the last snapshot diff"),
             command("rerun", "rerun the last tracked command"),
             command("reset", "reset sandbox state"),
@@ -125,6 +126,7 @@ object DpsCommandCatalog {
             "load" -> " [fixture <file>]"
             "tick" -> " [count]"
             "trace" -> " <on|off|status>"
+            "cost" -> " <on|off|status|format [preset|template]|command>"
             "diff" -> " last"
             "rerun" -> " last"
             "reset" -> " world"
@@ -200,6 +202,7 @@ object DpsCommandCatalog {
             "player",
             "event",
             "trace",
+            "cost",
             "diff",
             "rerun",
             "reset",

@@ -15,6 +15,9 @@ object DpsMultilineHints {
         val context = CompletionContext.parse(buffer, cursor)
         val commands = DpsCommandCatalog.rootCommands(profile)
         val command = commandFor(context, commands) ?: return emptyList()
+        if (command == "cost" && context.words.getOrNull(1) == "format") {
+            return listOf(title("cost format [preset|template]"), body("Presets: ${CostFormat.presetNames.joinToString(", ")}"))
+        }
         val suggestion = commands.firstOrNull { it.value == command }
         val usage = command + DpsCommandCatalog.usageSuffix(command)
         val detail =
@@ -63,6 +66,7 @@ object DpsMultilineHints {
             "player" to "create or reuse a sandbox player with readable vanilla-style NBT",
             "event" to "inject player actions for advancement triggers, predicates, and rewards",
             "trace" to "toggle automatic printing of command trace events after each REPL command",
+            "cost" to "control and format inline estimates or estimate a command without running it",
             "diff" to "print the snapshot diff captured for the last world-changing REPL command",
             "rerun" to "execute the last world-changing REPL command again",
             "reset" to "replace the in-memory world with a fresh sparse world",

@@ -11,11 +11,13 @@ internal object ReplPresentation {
         gameTime: Long,
         players: Int,
         entities: Int,
+        cost: Boolean = false,
     ): String =
         buildString {
             appendLine(topBorder(" Datapack Sandbox "))
             appendLine(row("profile", ConsoleStyle.brightCyan(version), "packs", packs.toString()))
             appendLine(row("watch", state(watch), "trace", state(trace)))
+            appendLine(line("${"cost".padEnd(10)} ${state(cost)}"))
             appendLine(row("game time", gameTime.toString(), "players / entities", "$players / $entities"))
             appendLine(divider())
             appendLine(line("Type ${ConsoleStyle.bold("help")} for commands | ${ConsoleStyle.bold("status")} to redraw this card"))
@@ -26,13 +28,15 @@ internal object ReplPresentation {
         version: String,
         watch: Boolean,
         trace: Boolean,
+        cost: Boolean = false,
     ): String {
         val modes =
             buildList {
                 if (watch) add("watch")
                 if (trace) add("trace")
             }.joinToString(",")
-        val suffix = if (modes.isEmpty()) "" else ConsoleStyle.gray(" [$modes]")
+        val suffix = (if (modes.isEmpty()) "" else ConsoleStyle.gray(" [$modes]")) +
+            (if (cost) ConsoleStyle.gray(" [cost]") else "")
         return "${ConsoleStyle.brightCyan("dps")}${ConsoleStyle.gray("@$version")}$suffix ${ConsoleStyle.cyan(">")} "
     }
 
@@ -59,9 +63,21 @@ internal object ReplPresentation {
             appendLine(section("Workflow"))
             appendLine(command("reload", "reload packs and keep world state"))
             appendLine(command("trace on|off|status", "control live command traces"))
+            appendLine(command("cost on|off|status", "control inline cost estimates"))
+            appendLine(command("cost format [preset|template]", "show or set the inline cost format"))
+            appendLine(command("cost <command>", "estimate cost without running the command"))
             appendLine(command("rerun last", "repeat the previous world-changing command"))
             appendLine(command("help <command>", "show focused help"))
             append(command("exit", "leave the REPL"))
+        }
+
+    fun costHelp(): String =
+        buildString {
+            appendLine("cost on|off|status controls inline estimates.")
+            appendLine("cost format shows the active format. cost format <preset|template> changes it for this session.")
+            appendLine("Example: cost format \"{cycles_short} | {sc} sc\"")
+            appendLine(CostFormat.supportedFormats)
+            append("cost <command>, cost function <id>, and cost tick estimate without executing.")
         }
 
     fun detailHelp(

@@ -62,6 +62,19 @@ class DpsCompleterTest {
     }
 
     @Test
+    fun `cost format suggests presets in completion and hints`() {
+        val completer = completer()
+        val command = "cost format "
+        val presets = setOf("default", "full", "sc", "compact", "cycles", "ms", "bytes", "detail")
+
+        assertSuggests(completer, "cost f", "format")
+        assertEquals(presets, completer.suggestions(command).map { it.value }.toSet())
+        assertEquals(listOf("compact"), completer.suggestions("${command}co").map { it.value })
+        assertTrue(presets.all { it in completer.inlineHint(command) })
+        assertTrue(presets.all { it in completer.multilineHints(command).joinToString("\n") })
+    }
+
+    @Test
     fun `completes newly supported root commands and subcommands`() {
         val completer = completer()
 

@@ -38,11 +38,15 @@ class Repl(
     private val watch: Boolean = false,
     private val unsupportedFeatureMode: UnsupportedFeatureMode = UnsupportedFeatureMode.WARN,
     initialSandbox: DatapackSandbox? = null,
-) {
+) : AutoCloseable {
     private var sandbox: DatapackSandbox = initialSandbox ?: createSandbox(version, packs, unsupportedFeatureMode = unsupportedFeatureMode)
     private var outputCursor = sandbox.world.outputs.size
     private var traceCursor = sandbox.world.traces.size
     private var traceEnabled = false
+    private var costEnabled = false
+    private var costClient = CostEstimatorClient()
+    private var costKnobs = CostKnobs()
+    private var costFormat = CostFormat.DEFAULT
     private var lastCommandLine: String? = null
     private var lastBeforeSnapshot: JsonObject? = null
     private var lastAfterSnapshot: JsonObject? = null
@@ -50,67 +54,82 @@ class Repl(
 
     constructor(sandbox: DatapackSandbox) : this(sandbox.profile.id, emptyList(), false, sandbox.unsupportedFeatureMode, sandbox)
 
+    internal fun configureCost(
+        enabled: Boolean,
+        bundle: Path?,
+        python: String?,
+        knobs: CostKnobs,
+        format: CostFormat,
+    ): Repl {
+        costClient.close()
+        costClient = CostEstimatorClient(bundle, python)
+        costEnabled = enabled
+        costKnobs = knobs
+        costFormat = format
+        return this
+    }
+
     fun run() {
-        if (System.console() == null) {
-            runDumb()
-            return
+        try {
+            if (System.console() == null) {
+                runDumb()
+            } else {
+                runInteractive()
+            }
+        } finally {
+            close()
         }
+    }
 
-        val nonInteractive = System.console() == null
-        val terminalBuilder =
-            TerminalBuilder
-                .builder()
-                .system(true)
-                .dumb(nonInteractive)
-        if (nonInteractive) {
-            terminalBuilder.jna(false).jni(false).ffm(false)
-        }
-        val terminal =
-            terminalBuilder
-                .build()
-        val completer = DpsCompleter { sandbox }
-        val reader =
-            LineReaderBuilder
-                .builder()
-                .terminal(terminal)
-                .completer(completer)
-                .highlighter(DpsHighlighter { sandbox.profile })
-                .variable(LineReader.HISTORY_FILE, Path.of(".dps_history"))
-                .option(LineReader.Option.AUTO_MENU, true)
-                .option(LineReader.Option.AUTO_LIST, true)
-                .option(LineReader.Option.AUTO_MENU_LIST, true)
-                .build()
+    override fun close() = costClient.close()
 
-        runCatching { DpsInlineHints.install(reader, completer) }
+    private fun runInteractive() {
+        TerminalBuilder.builder().system(true).build().use { terminal ->
+            val completer = DpsCompleter { sandbox }
+            val reader =
+                LineReaderBuilder
+                    .builder()
+                    .terminal(terminal)
+                    .completer(completer)
+                    .highlighter(DpsHighlighter { sandbox.profile })
+                    .variable(LineReader.HISTORY_FILE, Path.of(".dps_history"))
+                    .option(LineReader.Option.AUTO_MENU, true)
+                    .option(LineReader.Option.AUTO_LIST, true)
+                    .option(LineReader.Option.AUTO_MENU_LIST, true)
+                    .build()
 
-        terminal.writer().println(dashboard())
-        terminal.writer().flush()
+            runCatching { DpsInlineHints.install(reader, completer) }
 
-        while (true) {
-            val line =
-                try {
-                    reader.readLine(ReplPresentation.prompt(sandbox.profile.id, watch, traceEnabled))
-                } catch (_: UserInterruptException) {
-                    terminal.writer().println()
-                    terminal.writer().flush()
-                    break
-                } catch (_: EndOfFileException) {
-                    break
-                }
-            val keepGoing = handle(line.trim())
-            if (!keepGoing) break
+            terminal.writer().println(dashboard())
+            terminal.writer().flush()
+
+            while (true) {
+                val line =
+                    try {
+                        reader.readLine(prompt())
+                    } catch (_: UserInterruptException) {
+                        terminal.writer().println()
+                        terminal.writer().flush()
+                        break
+                    } catch (_: EndOfFileException) {
+                        break
+                    }
+                if (!handle(line.trim())) break
+            }
         }
     }
 
     private fun runDumb() {
         println(dashboard())
         while (true) {
-            print(ReplPresentation.prompt(sandbox.profile.id, watch, traceEnabled))
+            print(prompt())
             val line = readlnOrNull() ?: break
             val keepGoing = handle(line.trim())
             if (!keepGoing) break
         }
     }
+
+    private fun prompt(): String = ReplPresentation.prompt(sandbox.profile.id, watch, traceEnabled, costEnabled)
 
     fun handle(line: String): Boolean {
         if (line.isBlank()) return true
@@ -121,6 +140,7 @@ class Repl(
         val outputBefore = sandbox.world.outputs.size
         val beforeSnapshot = sandbox.snapshotJson()
         var trackLast = false
+        var estimate: String? = null
         try {
             when (parts[0]) {
                 "exit", "quit" -> keepGoing = false
@@ -133,18 +153,23 @@ class Repl(
                         loadFixture(parts.getOrNull(2) ?: throw IllegalArgumentException("fixture file is required"))
                     } else {
                         trackLast = true
-                        printCommandResult("load", sandbox.runLoad(), outputBefore)
+                        estimate = inlineCost("function #minecraft:load", empty = sandbox.datapack.loadFunctions.isEmpty())
+                        printCommandResult("load", sandbox.runLoad(), outputBefore, estimate)
                     }
                 }
                 "tick" -> {
                     val count = parts.getOrNull(1)?.toIntOrNull() ?: 1
                     trackLast = true
-                    printCommandResult("tick $count", sandbox.runTicks(count), outputBefore)
+                    estimate = inlineCost("function #minecraft:tick", count, sandbox.datapack.tickFunctions.isEmpty())
+                    printCommandResult("tick $count", sandbox.runTicks(count), outputBefore, estimate)
                 }
                 "function" -> {
                     val id = parts.getOrNull(1) ?: throw IllegalArgumentException("function id is required")
                     trackLast = true
-                    printCommandResult("function $id", sandbox.runFunction(id), outputBefore)
+                    val command = if (parts.size == 2) "function $id" else line
+                    estimate = inlineCost(command)
+                    val result = if (parts.size == 2) sandbox.runFunction(id) else sandbox.executeCommand(command)
+                    printCommandResult(command, result, outputBefore, estimate)
                 }
                 "player" -> {
                     val name = parts.getOrNull(1) ?: throw IllegalArgumentException("player name is required")
@@ -157,6 +182,7 @@ class Repl(
                     runEvent(parts, outputBefore)
                 }
                 "trace" -> trace(parts.drop(1))
+                "cost" -> cost(line.substring(4).trim())
                 "diff" -> {
                     if (parts.getOrNull(1) == "last") printLastDiff() else println("Usage: diff last")
                 }
@@ -175,13 +201,14 @@ class Repl(
                 "snapshot" -> snapshot(parts.getOrNull(1))
                 else -> {
                     trackLast = true
-                    printCommandResult(line, sandbox.executeCommand(line), outputBefore)
+                    estimate = inlineCost(line)
+                    printCommandResult(line, sandbox.executeCommand(line), outputBefore, estimate)
                 }
             }
         } catch (error: SandboxException) {
-            println(ConsoleStyle.diagnostic(error.render()))
+            println(ConsoleStyle.diagnostic(error.render()) + estimate?.let { " ($it)" }.orEmpty())
         } catch (error: Exception) {
-            println(ConsoleStyle.red("ERROR: ${error.message}"))
+            println(ConsoleStyle.red("ERROR: ${error.message}") + estimate?.let { " ($it)" }.orEmpty())
         } finally {
             if (trackLast) {
                 lastCommandLine = line
@@ -198,10 +225,81 @@ class Repl(
         label: String,
         result: ExecutionResult,
         outputBefore: Int,
+        estimate: String? = null,
     ) {
         val newOutputs = sandbox.world.outputs.size - outputBefore
         val outputText = if (newOutputs > 0) ", outputs=+$newOutputs" else ""
-        println(ReplPresentation.success(label, "commands=${result.commandsExecuted}, gameTime=${sandbox.world.gameTime}$outputText"))
+        val costText = estimate?.let { ", $it" }.orEmpty()
+        println(ReplPresentation.success(label, "commands=${result.commandsExecuted}, gameTime=${sandbox.world.gameTime}$outputText$costText"))
+    }
+
+    private fun estimate(
+        command: String,
+        symbolic: Boolean = false,
+    ): CostEstimate =
+        costClient.estimate(
+            command = command,
+            packs = packs,
+            knobs = costKnobs.forWorld(sandbox, command),
+            symbolic = symbolic,
+        )
+
+    private fun inlineCost(
+        command: String,
+        repetitions: Int = 1,
+        empty: Boolean = false,
+    ): String? {
+        if (!costEnabled || repetitions < 0) return null
+        return try {
+            val prediction = if (empty || repetitions == 0) CostEstimate.zero() else estimate(command)
+            prediction.inline(repetitions, costFormat)
+        } catch (error: CostEstimationException) {
+            "est_cost=unavailable (${error.message})"
+        }
+    }
+
+    private fun cost(input: String) {
+        when {
+            input == "on" || input == "off" -> {
+                costEnabled = input == "on"
+                printManualResult("cost $input", "state=$input")
+            }
+            input.isEmpty() || input == "status" -> printManualResult("cost status", "state=${if (costEnabled) "on" else "off"}")
+            input.takeWhile { !it.isWhitespace() } == "format" -> changeCostFormat(input.drop("format".length).trim())
+            else -> {
+                val command =
+                    when (input) {
+                        "tick" -> "function #minecraft:tick"
+                        "load" -> "function #minecraft:load"
+                        else -> input
+                    }
+                val empty =
+                    (input == "tick" && sandbox.datapack.tickFunctions.isEmpty()) ||
+                        (input == "load" && sandbox.datapack.loadFunctions.isEmpty())
+                try {
+                    val prediction = if (empty) CostEstimate.zero(symbolic = true) else estimate(command, symbolic = true)
+                    println(prediction.detailed())
+                } catch (error: CostEstimationException) {
+                    println(ReplPresentation.warning("Cost estimate unavailable. ${error.message}"))
+                }
+            }
+        }
+    }
+
+    private fun changeCostFormat(input: String) {
+        if (input.isNotEmpty()) {
+            val quote = input.first()
+            val spec =
+                if (quote == '"' || quote == '\'') {
+                    require(input.length >= 2 && input.last() == quote) { "Unclosed quote in cost format" }
+                    input.substring(1, input.lastIndex)
+                } else {
+                    input
+                }
+            costFormat = CostFormat.parse(spec)
+        }
+        printManualResult("cost format", "format=${costFormat.spec}")
+        if (input.isEmpty()) println(CostFormat.supportedFormats)
     }
 
     private fun printManualResult(
@@ -218,6 +316,7 @@ class Repl(
                 "reload" -> "reload - reload datapack files from disk while keeping the in-memory world state"
                 "event" -> eventHelp()
                 "trace" -> "trace <on|off|status> - print command trace events produced after trace is enabled"
+                "cost" -> ReplPresentation.costHelp()
                 "diff" -> "diff last - print the snapshot diff for the last executed world-changing command"
                 "rerun" -> "rerun last - run the last executed world-changing command again"
                 "reset" -> "reset world - replace the current world with a fresh sparse world"
@@ -256,6 +355,7 @@ class Repl(
             gameTime = sandbox.world.gameTime,
             players = sandbox.world.players.size,
             entities = sandbox.world.entities.size,
+            cost = costEnabled,
         )
 
     private fun inspectUsage(): String =

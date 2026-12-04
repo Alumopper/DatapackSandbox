@@ -229,6 +229,7 @@ This compact catalog is retained for the Gradle drift check. It records tooling 
 | `inspect <target>` | `modeled` | [Debug with the REPL](/en/workflows/repl) |
 | `load` | `modeled` | [Debug with the REPL](/en/workflows/repl) |
 | `trace <on\|off\|status>` | `modeled` | [Reports and Observability](/en/reference/reports-observability) |
+| `cost <on\|off\|status\|format\|command>` | `modeled` | Estimate original-server command cost through a CostFuzzer bundle. |
 | `diff last` | `modeled` | [Debug with the REPL](/en/workflows/repl) |
 | `rerun last` | `modeled` | [Debug with the REPL](/en/workflows/repl) |
 | `exit` | `modeled` | [Debug with the REPL](/en/workflows/repl) |

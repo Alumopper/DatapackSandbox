@@ -1,11 +1,14 @@
 package moe.afox.dpsandbox.cli
 
 import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.multiple
+import com.github.ajalt.clikt.parameters.options.convert
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.double
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.long
@@ -54,6 +57,26 @@ class RunCommand : CliktCommand(name = "run") {
     private val ticks by option("--ticks").int().default(0)
     private val functions by option("--function", "-f").multiple()
     private val commands by option("--command", "-c").multiple()
+    private val cost by option("--cost", "--estimate-cost", help = "Print estimated cost for executed commands.").flag()
+    private val costFormat by option(
+        "--cost-format",
+        metavar = "PRESET|TEMPLATE",
+        help = "Enable cost estimates and set their format. ${CostFormat.supportedFormats.replace('\n', ' ')}",
+    ).convert { spec ->
+        try {
+            CostFormat.parse(spec)
+        } catch (error: IllegalArgumentException) {
+            fail(error.message ?: "Invalid cost format")
+        }
+    }
+    private val costBundle by option("--cost-bundle").path()
+    private val costPython by option("--cost-python")
+    private val entities by option("--entities").int()
+    private val entityKind by option("--entity-kind").choice("marker", "armor_stand", "zombie", "player")
+    private val playerItems by option("--player-items", help = "Override the number of occupied player inventory slots.").int()
+    private val nbtSize by option("--nbt-size").int()
+    private val macroPool by option("--macro-pool").int()
+    private val advState by option("--adv-state")
     private val commandFiles by option("--command-file").path(mustExist = true).multiple()
     private val events by option("--event").multiple()
     private val eventFiles by option("--event-file").path(mustExist = true).multiple()
@@ -108,6 +131,7 @@ class RunCommand : CliktCommand(name = "run") {
     private val maxSnapshotBytes by option("--max-snapshot-bytes").int()
 
     override fun run() {
+        if (playerItems?.let { it < 0 } == true) throw UsageError("--player-items must be nonnegative")
         try {
             val limits = sandboxLimits(maxCommands, maxFunctionDepth, maxTicksPerRun, maxOutputEvents, maxSnapshotBytes)
             val coverageOptions =
@@ -188,25 +212,24 @@ class RunCommand : CliktCommand(name = "run") {
             applyWorldFixtures(sandbox)
             seed?.let { sandbox.world.seed = it }
             val beforeSnapshot = sandbox.snapshotJson()
-            var total = 0
-            if (functionSources.isNotEmpty()) total += sandbox.runFunction(mcfunctionId).commandsExecuted
-            if (shouldLoad) total += sandbox.runLoad().commandsExecuted
-            if (ticks > 0) total += sandbox.runTicks(ticks).commandsExecuted
-            functions.forEach { total += sandbox.runFunction(it).commandsExecuted }
-            commandFiles.forEach { file ->
-                total += executeCommandLines(sandbox, Files.readAllLines(file, StandardCharsets.UTF_8), file.toString())
-            }
-            stdinAsCommands?.let {
-                total += executeCommandLines(sandbox, it.lines(), "<stdin>")
-            }
-            commands.forEachIndexed { index, command ->
-                val normalized = command.trim().removePrefix("/")
-                total +=
-                    executeDirectCommand(
+            val costEstimates =
+                if (cost || costFormat != null) {
+                    val overlay = functionSources.associate { source ->
+                        source.id.toString() to sandbox.datapack.function(source.id).lines.joinToString("\n") { it.command }
+                    }
+                    RunCostEstimates(
                         sandbox,
-                        normalized,
-                        SourceLocation(file = "<arg:--command>", line = index + 1, command = normalized),
+                        packs,
+                        overlay,
+                        CostKnobs(entities, nbtSize, macroPool, advState, entityKind, playerItems),
+                        CostEstimatorClient(costBundle, costPython),
+                        costFormat ?: CostFormat.DEFAULT,
                     )
+                } else {
+                    null
+                }
+            val total = costEstimates.use {
+                executeRunCommands(sandbox, functionSources.isNotEmpty(), stdinAsCommands, costEstimates)
             }
             eventFiles.forEach { file ->
                 applyPlayerEventLines(sandbox, Files.readAllLines(file, StandardCharsets.UTF_8), "--event-file $file")
@@ -262,6 +285,7 @@ class RunCommand : CliktCommand(name = "run") {
                         emptyList()
                     } +
                     coverageReport.thresholdFailures(coverageOptions)
+            costEstimates?.print()
             reportFile?.let {
                 writeRunReportFile(
                     it,
@@ -272,6 +296,7 @@ class RunCommand : CliktCommand(name = "run") {
                     beforeSnapshot,
                     resourceSummary,
                     coverageReport,
+                    costEstimates?.toJson(),
                 )
             }
             screenshotFile?.let { output ->
@@ -2170,10 +2195,52 @@ class RunCommand : CliktCommand(name = "run") {
             throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid JSON for $label", cause = error)
         }
 
+    private fun executeRunCommands(
+        sandbox: DatapackSandbox,
+        hasFunctionSources: Boolean,
+        stdinCommands: String?,
+        costEstimates: RunCostEstimates?,
+    ): Int {
+        var total = 0
+        if (hasFunctionSources) {
+            costEstimates?.record("function $mcfunctionId")
+            total += sandbox.runFunction(mcfunctionId).commandsExecuted
+        }
+        if (shouldLoad) {
+            costEstimates?.record("load", "function #minecraft:load", empty = sandbox.datapack.loadFunctions.isEmpty())
+            total += sandbox.runLoad().commandsExecuted
+        }
+        if (ticks > 0) {
+            costEstimates?.record("tick $ticks", "function #minecraft:tick", ticks, sandbox.datapack.tickFunctions.isEmpty())
+            total += sandbox.runTicks(ticks).commandsExecuted
+        }
+        functions.forEach {
+            costEstimates?.record("function $it")
+            total += sandbox.runFunction(it).commandsExecuted
+        }
+        commandFiles.forEach { file ->
+            total += executeCommandLines(sandbox, Files.readAllLines(file, StandardCharsets.UTF_8), file.toString(), costEstimates)
+        }
+        stdinCommands?.let {
+            total += executeCommandLines(sandbox, it.lines(), "<stdin>", costEstimates)
+        }
+        commands.forEachIndexed { index, command ->
+            val normalized = command.trim().removePrefix("/")
+            total += executeDirectCommand(
+                sandbox,
+                normalized,
+                SourceLocation(file = "<arg:--command>", line = index + 1, command = normalized),
+                costEstimates,
+            )
+        }
+        return total
+    }
+
     private fun executeCommandLines(
         sandbox: DatapackSandbox,
         lines: List<String>,
         sourceName: String,
+        costEstimates: RunCostEstimates?,
     ): Int {
         var total = 0
         lines.forEachIndexed { index, raw ->
@@ -2185,6 +2252,7 @@ class RunCommand : CliktCommand(name = "run") {
                         sandbox,
                         normalized,
                         SourceLocation(file = sourceName, line = index + 1, command = normalized),
+                        costEstimates,
                     )
             }
         }
@@ -2195,8 +2263,10 @@ class RunCommand : CliktCommand(name = "run") {
         sandbox: DatapackSandbox,
         command: String,
         location: SourceLocation,
+        costEstimates: RunCostEstimates?,
     ): Int =
         try {
+            costEstimates?.record(command)
             sandbox.executeCommand(command, location).commandsExecuted
         } catch (error: SandboxException) {
             if (!allowCommandFailure) throw error
