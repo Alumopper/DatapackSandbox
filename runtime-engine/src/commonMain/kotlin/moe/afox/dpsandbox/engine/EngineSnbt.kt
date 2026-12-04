@@ -335,7 +335,12 @@ data class EngineDisplayState(
                 width = data.number("width")?.coerceAtLeast(0.0) ?: 0.0,
                 height = data.number("height")?.coerceAtLeast(0.0) ?: 0.0,
                 glowColor = data.int("glow_color_override") ?: 0,
-                blockId = blockState?.string("Name") ?: blockState?.string("name") ?: if (path == "block_display") "minecraft:air" else null,
+                blockId =
+                    (data.values["block_state"] as? EngineDataString)?.value
+                        ?: blockState?.string("id")
+                        ?: blockState?.string("Name")
+                        ?: blockState?.string("name")
+                        ?: if (path == "block_display") "minecraft:air" else null,
                 blockProperties =
                     (blockState?.obj("Properties") ?: blockState?.obj("properties"))
                         ?.values

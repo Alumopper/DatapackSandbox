@@ -106,9 +106,9 @@ internal fun DatapackSandbox.executeExecute(
                 index += 2
             }
             "on" -> {
-                requireIndex(tokens, index + 1, "execute on <target|attacker>", location)
+                requireIndex(tokens, index + 1, "execute on <target|attacker|origin>", location)
                 val relation = tokens[index + 1].text
-                if (relation !in setOf("target", "attacker")) {
+                if (relation !in setOf("target", "attacker", "origin")) {
                     unsupportedFeature("Unsupported execute on relation '$relation'", profile.id, location, command)
                 }
                 contexts =

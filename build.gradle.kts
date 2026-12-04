@@ -14,7 +14,7 @@ plugins {
 
 allprojects {
     group = "moe.afox.dpsandbox"
-    version = "1.2.0"
+    version = "1.3.0"
 }
 
 val mavenRepositoryBaseUrl = providers
@@ -280,13 +280,27 @@ tasks.register("releaseCheck") {
     )
 }
 
+val browserProfileSource = layout.buildDirectory.file("browser-profile-source.json")
+val readBrowserProfiles = tasks.register<JavaExec>("readBrowserProfiles") {
+    dependsOn(":cli:fatJar")
+    val cli = project(":cli").layout.buildDirectory.file("libs/datapack-sandbox-cli.jar")
+    classpath = files(cli)
+    mainClass.set("moe.afox.dpsandbox.cli.MainKt")
+    javaLauncher.set(providers.provider { project(":cli").extensions.getByType<JavaToolchainService>() }.flatMap { toolchains ->
+        toolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) }
+    })
+    outputs.file(browserProfileSource)
+    args("version", "--json", "--output", browserProfileSource.get().asFile.absolutePath)
+}
+
 val exportBrowserProfiles = tasks.register<Exec>("exportBrowserProfiles") {
     group = "build"
+    dependsOn(readBrowserProfiles)
     val output = layout.buildDirectory.dir("browser-profiles")
-    inputs.file("core/src/main/kotlin/moe/afox/dpsandbox/core/VersionProfile.kt")
+    inputs.file(browserProfileSource)
     inputs.file("tools/export-browser-profiles.mjs")
     outputs.dir(output)
-    commandLine("node", "tools/export-browser-profiles.mjs", output.get().asFile.absolutePath)
+    commandLine("node", "tools/export-browser-profiles.mjs", browserProfileSource.get().asFile.absolutePath, output.get().asFile.absolutePath)
 }
 
 val browserBundle = tasks.register<Zip>("browserBundle") {

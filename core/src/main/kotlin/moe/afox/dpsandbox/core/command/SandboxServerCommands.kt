@@ -1,5 +1,6 @@
 package moe.afox.dpsandbox.core.command
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import moe.afox.dpsandbox.core.BlockArgument
 import moe.afox.dpsandbox.core.BlockPos
@@ -15,6 +16,7 @@ import moe.afox.dpsandbox.core.SandboxException
 import moe.afox.dpsandbox.core.SandboxPlayer
 import moe.afox.dpsandbox.core.SourceLocation
 import moe.afox.dpsandbox.core.TextComponents
+import moe.afox.dpsandbox.core.VersionProfiles
 import moe.afox.dpsandbox.core.copyForClone
 import moe.afox.dpsandbox.core.toJson
 import moe.afox.dpsandbox.core.unsupportedFeature
@@ -241,6 +243,20 @@ internal fun DatapackSandbox.blockArgumentOutput(block: BlockArgument): JsonObje
         json.add("nbt", block.nbt.deepCopy())
     }
 
+private fun DatapackSandbox.resolveOutputText(
+    component: JsonElement,
+    context: ExecutionContext,
+    viewer: SandboxPlayer?,
+    location: SourceLocation?,
+) = TextComponents.resolve(
+    component,
+    world,
+    context,
+    viewer,
+    location,
+    formatNbtNumbers = (profile.dataVersion ?: 0) >= requireNotNull(VersionProfiles.minecraft261.dataVersion),
+)
+
 internal fun DatapackSandbox.executeTellraw(
     command: String,
     tokens: List<CommandToken>,
@@ -251,11 +267,11 @@ internal fun DatapackSandbox.executeTellraw(
     val targets = resolvePlayers(tokens[1].text, location, context)
     val payload = TextComponents.parse(CommandTokenizer.tailFrom(command, tokens[2]), location)
     if (targets.isEmpty()) {
-        val rendered = TextComponents.resolve(payload, world, context, null, location)
+        val rendered = resolveOutputText(payload, context, null, location)
         world.recordOutput("tellraw", "chat", emptyList(), rendered.plain, payload, rendered.segments)
     } else {
         targets.forEach { target ->
-            val rendered = TextComponents.resolve(payload, world, context, target, location)
+            val rendered = resolveOutputText(payload, context, target, location)
             world.recordOutput("tellraw", "chat", listOf(target.name), rendered.plain, payload, rendered.segments)
         }
     }
@@ -283,12 +299,12 @@ internal fun DatapackSandbox.executeTitle(
             requireSize(tokens, 4, "title <targets> $action <title>", location)
             val payload = TextComponents.parse(CommandTokenizer.tailFrom(command, tokens[3]), location)
             if (targets.isEmpty()) {
-                val rendered = TextComponents.resolve(payload, world, context, null, location)
+                val rendered = resolveOutputText(payload, context, null, location)
                 world.recordOutput("title $action", "title", emptyList(), rendered.plain, payload, rendered.segments)
             } else {
                 targets.forEach { target ->
                     val player = world.requirePlayer(target)
-                    val rendered = TextComponents.resolve(payload, world, context, player, location)
+                    val rendered = resolveOutputText(payload, context, player, location)
                     world.recordOutput("title $action", "title", listOf(target), rendered.plain, payload, rendered.segments)
                 }
             }

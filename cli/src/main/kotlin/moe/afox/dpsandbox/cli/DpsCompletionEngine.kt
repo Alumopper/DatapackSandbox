@@ -65,7 +65,8 @@ class DpsCompletionEngine(
                 first == "cost" && words.getOrNull(1) == "format" && context.wordIndex == 2 ->
                     CostFormat.presetNames.suggest("cost formats")
                 first == "cost" && words.getOrNull(1) == "function" && context.wordIndex == 2 ->
-                    box.datapack.functions.keys.mapResource("functions")
+                    box.datapack.functions.keys
+                        .mapResource("functions")
                 first == "diff" && context.wordIndex == 1 -> listOf("last").suggest("diff targets")
                 first == "rerun" && context.wordIndex == 1 -> listOf("last").suggest("rerun targets")
                 first == "reset" && context.wordIndex == 1 -> listOf("world").suggest("reset targets")

@@ -62,6 +62,17 @@ class JsonValuesTest {
     }
 
     @Test
+    fun `root compound patterns compare scalar tag types and exact values`() {
+        val value = JsonValues.parse("{stage:5b,large:9007199254740993L,nested:{name:'ready',flag:true}}").asJsonObject
+
+        assertEquals(listOf(value), JsonPaths.getAll(value, "{stage:5b,nested:{flag:1b}}"))
+        assertEquals(emptyList(), JsonPaths.getAll(value, "{stage:5}"))
+        assertEquals(emptyList(), JsonPaths.getAll(value, "{stage:'5'}"))
+        assertEquals(listOf(value), JsonPaths.getAll(value, "{large:9007199254740993L}"))
+        assertEquals(emptyList(), JsonPaths.getAll(value, "{large:9007199254740992L}"))
+    }
+
+    @Test
     fun `parses trailing commas in snbt compounds and lists`() {
         val value =
             JsonValues

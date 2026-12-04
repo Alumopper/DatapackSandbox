@@ -62,8 +62,19 @@ internal class CostFormat private constructor(
             )
         private val names =
             setOf(
-                "sc", "sc_raw", "sd_sc", "alloc_sc", "cycles", "cycles_raw", "cycles_short",
-                "sd_cycles", "ms", "us", "bytes", "bytes_raw", "bytes_human",
+                "sc",
+                "sc_raw",
+                "sd_sc",
+                "alloc_sc",
+                "cycles",
+                "cycles_raw",
+                "cycles_short",
+                "sd_cycles",
+                "ms",
+                "us",
+                "bytes",
+                "bytes_raw",
+                "bytes_human",
             )
         private val placeholder = Regex("\\{\\{|}}|\\{([^{}]*)\\}|[{}]")
         private val cycleUnits = listOf("", "k", "M", "B", "T")
@@ -93,13 +104,14 @@ internal class CostFormat private constructor(
                 scaled /= base
                 unit++
             }
-            val places = when {
-                unit == 0 -> 0
-                bytes -> if (unit == 1) 1 else 2
-                abs(scaled) >= 100 -> 0
-                abs(scaled) >= 10 -> 1
-                else -> 2
-            }
+            val places =
+                when {
+                    unit == 0 -> 0
+                    bytes -> if (unit == 1) 1 else 2
+                    abs(scaled) >= 100 -> 0
+                    abs(scaled) >= 10 -> 1
+                    else -> 2
+                }
             val number = CostEstimate.decimal(scaled, places)
             return (if (places == 0) number else number.trimEnd('0').trimEnd('.')) + units[unit]
         }

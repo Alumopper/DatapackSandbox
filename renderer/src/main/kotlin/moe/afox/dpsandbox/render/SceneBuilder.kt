@@ -621,7 +621,8 @@ internal class SceneBuilder(
             blockState.isJsonObject -> {
                 val value = blockState.asJsonObject
                 id =
-                    value.get("Name")?.takeIf { it.isJsonPrimitive }?.asString
+                    value.get("id")?.takeIf { it.isJsonPrimitive }?.asString
+                        ?: value.get("Name")?.takeIf { it.isJsonPrimitive }?.asString
                         ?: value.get("name")?.takeIf { it.isJsonPrimitive }?.asString
                         ?: return null
                 val source = value.get("Properties") ?: value.get("properties")

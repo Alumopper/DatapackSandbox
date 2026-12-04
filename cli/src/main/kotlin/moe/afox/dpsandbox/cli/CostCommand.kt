@@ -35,11 +35,12 @@ class CostCommand : CliktCommand(name = "cost") {
     private val python by option("--cost-python", help = "Python executable for the predictor.")
 
     override fun run() {
-        val format = try {
-            costFormat?.let(CostFormat::parse) ?: CostFormat.DEFAULT
-        } catch (error: IllegalArgumentException) {
-            throw UsageError(error.message ?: "Invalid cost format")
-        }
+        val format =
+            try {
+                costFormat?.let(CostFormat::parse) ?: CostFormat.DEFAULT
+            } catch (error: IllegalArgumentException) {
+                throw UsageError(error.message ?: "Invalid cost format")
+            }
         if (command != null && function != null) throw UsageError("Choose either --command or --function")
         if (command == null && packs.isEmpty()) throw UsageError("Supply --command or at least one --pack directory")
         if (entities?.let { it < 0 } == true) throw UsageError("--entities must be nonnegative")

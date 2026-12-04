@@ -99,8 +99,7 @@ class ReplCommand : CliktCommand(name = "repl") {
                     costPython,
                     CostKnobs(entities, nbtSize, macroPool, advState, entityKind, playerItems),
                     costFormat ?: CostFormat.DEFAULT,
-                )
-                .run()
+                ).run()
         } catch (error: SandboxException) {
             println(ConsoleStyle.diagnostic(error.render()))
             exitProcess(ExitCodes.forException(error))

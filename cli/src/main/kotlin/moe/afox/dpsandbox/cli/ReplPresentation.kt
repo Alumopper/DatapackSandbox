@@ -35,8 +35,9 @@ internal object ReplPresentation {
                 if (watch) add("watch")
                 if (trace) add("trace")
             }.joinToString(",")
-        val suffix = (if (modes.isEmpty()) "" else ConsoleStyle.gray(" [$modes]")) +
-            (if (cost) ConsoleStyle.gray(" [cost]") else "")
+        val suffix =
+            (if (modes.isEmpty()) "" else ConsoleStyle.gray(" [$modes]")) +
+                (if (cost) ConsoleStyle.gray(" [cost]") else "")
         return "${ConsoleStyle.brightCyan("dps")}${ConsoleStyle.gray("@$version")}$suffix ${ConsoleStyle.cyan(">")} "
     }
 

@@ -8,6 +8,23 @@ import kotlin.test.assertTrue
 
 class SpecialEntitiesTest {
     @Test
+    fun `block displays preserve compact and modern compound states`() {
+        val sandbox = emptySandbox("26.2")
+        sandbox.executeCommand(
+            """summon minecraft:block_display 0 0 0 {Tags:["block"],block_state:"minecraft:stone"}""",
+        )
+        val display = sandbox.world.entities.single { "block" in it.tags }
+        assertEquals("minecraft:stone", display.fullNbt(sandbox.profile).get("block_state").asString)
+
+        sandbox.executeCommand(
+            """data modify entity @e[tag=block,limit=1] block_state set value {id:"minecraft:oak_log",properties:{axis:"x"}}""",
+        )
+        val state = display.fullNbt(sandbox.profile).getAsJsonObject("block_state")
+        assertEquals("minecraft:oak_log", state.get("id").asString)
+        assertEquals("x", state.getAsJsonObject("properties").get("axis").asString)
+    }
+
+    @Test
     fun `display booleans accept vanilla byte notation`() {
         val sandbox = emptySandbox("26.2")
 

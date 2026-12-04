@@ -214,9 +214,14 @@ class RunCommand : CliktCommand(name = "run") {
             val beforeSnapshot = sandbox.snapshotJson()
             val costEstimates =
                 if (cost || costFormat != null) {
-                    val overlay = functionSources.associate { source ->
-                        source.id.toString() to sandbox.datapack.function(source.id).lines.joinToString("\n") { it.command }
-                    }
+                    val overlay =
+                        functionSources.associate { source ->
+                            source.id.toString() to
+                                sandbox.datapack
+                                    .function(source.id)
+                                    .lines
+                                    .joinToString("\n") { it.command }
+                        }
                     RunCostEstimates(
                         sandbox,
                         packs,
@@ -228,9 +233,10 @@ class RunCommand : CliktCommand(name = "run") {
                 } else {
                     null
                 }
-            val total = costEstimates.use {
-                executeRunCommands(sandbox, functionSources.isNotEmpty(), stdinAsCommands, costEstimates)
-            }
+            val total =
+                costEstimates.use {
+                    executeRunCommands(sandbox, functionSources.isNotEmpty(), stdinAsCommands, costEstimates)
+                }
             eventFiles.forEach { file ->
                 applyPlayerEventLines(sandbox, Files.readAllLines(file, StandardCharsets.UTF_8), "--event-file $file")
             }
@@ -2226,12 +2232,13 @@ class RunCommand : CliktCommand(name = "run") {
         }
         commands.forEachIndexed { index, command ->
             val normalized = command.trim().removePrefix("/")
-            total += executeDirectCommand(
-                sandbox,
-                normalized,
-                SourceLocation(file = "<arg:--command>", line = index + 1, command = normalized),
-                costEstimates,
-            )
+            total +=
+                executeDirectCommand(
+                    sandbox,
+                    normalized,
+                    SourceLocation(file = "<arg:--command>", line = index + 1, command = normalized),
+                    costEstimates,
+                )
         }
         return total
     }

@@ -8,6 +8,27 @@ import kotlin.test.assertTrue
 
 class CommandExecuteAndSelectorTest {
     @Test
+    fun `item origin reads the current Thrower UUID across dimensions`() {
+        val sandbox = createFunctionSandboxFromString(version = "26.2", functionText = "", functionId = "demo:empty")
+        sandbox.executeCommand("summon item 0 300 0 {UUID:[I;0,0,0,1],Item:{id:\"minecraft:barrier\",count:1}}")
+        sandbox.executeCommand("execute in minecraft:the_nether run summon marker 0 80 0 {UUID:[I;0,0,0,2]}")
+        sandbox.executeCommand("data modify storage demo:state uuid set value [I;0,0,0,2]")
+        sandbox.executeCommand("data modify entity 0-0-0-0-1 Thrower set from storage demo:state uuid")
+        sandbox.executeCommand("execute as 0-0-0-0-1 on origin run tag @s add resolved")
+        sandbox.executeCommand("data modify entity 0-0-0-0-1 Thrower set value [I;0,0,0,3]")
+        sandbox.executeCommand("execute as 0-0-0-0-1 on origin run tag @s add stale")
+
+        val target = sandbox.world.entities.single { it.type == ResourceLocation("minecraft", "marker") }
+        assertEquals(setOf("resolved"), target.tags)
+        assertTrue(
+            sandbox.world.entities
+                .single { it.type == ResourceLocation("minecraft", "item") }
+                .tags
+                .isEmpty(),
+        )
+    }
+
+    @Test
     fun `scoreboard division and modulo floor negative fixed point values`() {
         val sandbox =
             createFunctionSandboxFromString(

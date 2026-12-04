@@ -1,4 +1,4 @@
-# Public JVM API for moe.afox.dpsandbox:cli:1.2.0
+# Public JVM API for moe.afox.dpsandbox:cli:1.3.0
 public final class moe.afox.dpsandbox.cli.AdvancementCommand extends com.github.ajalt.clikt.core.CliktCommand {
   public moe.afox.dpsandbox.cli.AdvancementCommand();
   public void run();
@@ -110,6 +110,111 @@ public final class moe.afox.dpsandbox.cli.ConsoleStyle {
   public final java.lang.String failure(java.lang.String);
   public final java.lang.String diagnostic(java.lang.String);
   public final java.lang.String minecraft(java.util.List<moe.afox.dpsandbox.core.OutputTextSegment>);
+}
+public final class moe.afox.dpsandbox.cli.CostCommand extends com.github.ajalt.clikt.core.CliktCommand {
+  public moe.afox.dpsandbox.cli.CostCommand();
+  public void run();
+}
+public final class moe.afox.dpsandbox.cli.CostEstimate {
+  public static final moe.afox.dpsandbox.cli.CostEstimate$Companion Companion;
+  public static final double CYCLES_PER_MS;
+  public moe.afox.dpsandbox.cli.CostEstimate(com.google.gson.JsonObject);
+  public final com.google.gson.JsonObject getJson();
+  public final double getCycles();
+  public final double getAllocBytes();
+  public final double getMilliseconds();
+  public final java.lang.Double getSdCycles();
+  public final java.lang.Double getSc();
+  public final java.lang.Double getSdSc();
+  public final java.lang.Double getAllocSc();
+  public final moe.afox.dpsandbox.cli.ScReference getScReference();
+  public final java.lang.String inline(int, moe.afox.dpsandbox.cli.CostFormat);
+  public static java.lang.String inline$default(moe.afox.dpsandbox.cli.CostEstimate, int, moe.afox.dpsandbox.cli.CostFormat, int, java.lang.Object);
+  public final java.lang.String detailed();
+}
+public final class moe.afox.dpsandbox.cli.CostEstimate$Companion {
+  public final java.lang.String whole(double);
+  public final java.lang.String decimal(double, int);
+  public final moe.afox.dpsandbox.cli.CostEstimate zero(boolean);
+  public static moe.afox.dpsandbox.cli.CostEstimate zero$default(moe.afox.dpsandbox.cli.CostEstimate$Companion, boolean, int, java.lang.Object);
+  public moe.afox.dpsandbox.cli.CostEstimate$Companion(kotlin.jvm.internal.DefaultConstructorMarker);
+}
+public final class moe.afox.dpsandbox.cli.CostEstimationException extends java.lang.RuntimeException {
+  public moe.afox.dpsandbox.cli.CostEstimationException(java.lang.String, java.lang.Throwable);
+  public moe.afox.dpsandbox.cli.CostEstimationException(java.lang.String, java.lang.Throwable, int, kotlin.jvm.internal.DefaultConstructorMarker);
+}
+public final class moe.afox.dpsandbox.cli.CostEstimatorClient implements java.lang.AutoCloseable {
+  public moe.afox.dpsandbox.cli.CostEstimatorClient(java.nio.file.Path, java.lang.String, java.lang.String);
+  public moe.afox.dpsandbox.cli.CostEstimatorClient(java.nio.file.Path, java.lang.String, java.lang.String, int, kotlin.jvm.internal.DefaultConstructorMarker);
+  public final synchronized moe.afox.dpsandbox.cli.CostEstimate estimate(java.lang.String, java.util.List<? extends java.nio.file.Path>, java.lang.String, moe.afox.dpsandbox.cli.CostKnobs, boolean, java.util.Map<java.lang.String, java.lang.String>);
+  public static moe.afox.dpsandbox.cli.CostEstimate estimate$default(moe.afox.dpsandbox.cli.CostEstimatorClient, java.lang.String, java.util.List, java.lang.String, moe.afox.dpsandbox.cli.CostKnobs, boolean, java.util.Map, int, java.lang.Object);
+  public synchronized void close();
+  public moe.afox.dpsandbox.cli.CostEstimatorClient();
+}
+final class moe.afox.dpsandbox.cli.CostEstimatorClient$Worker {
+  public moe.afox.dpsandbox.cli.CostEstimatorClient$Worker(java.lang.Process);
+  public final boolean getPhase6Scenarios();
+  public final void setPhase6Scenarios(boolean);
+  public final java.io.BufferedWriter getInput();
+  public final com.google.gson.JsonObject readObject();
+  public final <T> T exchange(java.lang.String, long, kotlin.jvm.functions.Function0<? extends T>);
+  public final java.lang.String stderr();
+  public final void shutdown(boolean);
+}
+final class moe.afox.dpsandbox.cli.CostEstimatorClient$startWorker$ready$1 extends kotlin.jvm.internal.FunctionReferenceImpl implements kotlin.jvm.functions.Function0<com.google.gson.JsonObject> {
+  public final com.google.gson.JsonObject invoke();
+  public java.lang.Object invoke();
+}
+public final class moe.afox.dpsandbox.cli.CostFormat {
+  public static final moe.afox.dpsandbox.cli.CostFormat$Companion Companion;
+  public final java.lang.String getSpec();
+  public final java.lang.String format(moe.afox.dpsandbox.cli.CostEstimate, int);
+  public static java.lang.String format$default(moe.afox.dpsandbox.cli.CostFormat, moe.afox.dpsandbox.cli.CostEstimate, int, int, java.lang.Object);
+  public final java.lang.String format(double, double, double, java.lang.Double, java.lang.Double, java.lang.Double, java.lang.Double);
+  public static final moe.afox.dpsandbox.cli.CostFormat access$getDEFAULT$cp();
+  public static final java.util.List access$getPresetNames$cp();
+  public static final java.lang.String access$getSupportedFormats$cp();
+  public static final java.util.Map access$getPresets$cp();
+  public static final kotlin.text.Regex access$getPlaceholder$cp();
+  public static final java.util.Set access$getNames$cp();
+  public moe.afox.dpsandbox.cli.CostFormat(java.lang.String, java.lang.String, kotlin.jvm.internal.DefaultConstructorMarker);
+}
+public final class moe.afox.dpsandbox.cli.CostFormat$Companion {
+  public final moe.afox.dpsandbox.cli.CostFormat getDEFAULT();
+  public final java.util.List<java.lang.String> getPresetNames();
+  public final java.lang.String getSupportedFormats();
+  public final moe.afox.dpsandbox.cli.CostFormat parse(java.lang.String);
+  public static final java.lang.String access$compact(moe.afox.dpsandbox.cli.CostFormat$Companion, double, int, java.util.List, boolean);
+  public moe.afox.dpsandbox.cli.CostFormat$Companion(kotlin.jvm.internal.DefaultConstructorMarker);
+}
+public final class moe.afox.dpsandbox.cli.CostKnobs {
+  public moe.afox.dpsandbox.cli.CostKnobs(java.lang.Integer, java.lang.Integer, java.lang.Integer, java.lang.String, java.lang.String, java.lang.Integer);
+  public moe.afox.dpsandbox.cli.CostKnobs(java.lang.Integer, java.lang.Integer, java.lang.Integer, java.lang.String, java.lang.String, java.lang.Integer, int, kotlin.jvm.internal.DefaultConstructorMarker);
+  public final java.lang.Integer getEntities();
+  public final java.lang.Integer getNbtSize();
+  public final java.lang.Integer getMacroPool();
+  public final java.lang.String getAdvState();
+  public final java.lang.String getEntityKind();
+  public final java.lang.Integer getPlayerItems();
+  public final moe.afox.dpsandbox.cli.CostKnobs forWorld(moe.afox.dpsandbox.core.DatapackSandbox, java.lang.String);
+  public final com.google.gson.JsonObject toJson(boolean);
+  public final java.lang.Integer component1();
+  public final java.lang.Integer component2();
+  public final java.lang.Integer component3();
+  public final java.lang.String component4();
+  public final java.lang.String component5();
+  public final java.lang.Integer component6();
+  public final moe.afox.dpsandbox.cli.CostKnobs copy(java.lang.Integer, java.lang.Integer, java.lang.Integer, java.lang.String, java.lang.String, java.lang.Integer);
+  public static moe.afox.dpsandbox.cli.CostKnobs copy$default(moe.afox.dpsandbox.cli.CostKnobs, java.lang.Integer, java.lang.Integer, java.lang.Integer, java.lang.String, java.lang.String, java.lang.Integer, int, java.lang.Object);
+  public java.lang.String toString();
+  public int hashCode();
+  public boolean equals(java.lang.Object);
+  public moe.afox.dpsandbox.cli.CostKnobs();
+  public static final kotlin.text.Regex access$getPLAYER_TYPE_FILTER$cp();
+}
+final class moe.afox.dpsandbox.cli.CostKnobs$Companion {
+  public final kotlin.text.Regex getPLAYER_TYPE_FILTER();
+  public moe.afox.dpsandbox.cli.CostKnobs$Companion(kotlin.jvm.internal.DefaultConstructorMarker);
 }
 public final class moe.afox.dpsandbox.cli.CoverageRenderer {
   public static final moe.afox.dpsandbox.cli.CoverageRenderer INSTANCE;
@@ -701,7 +806,8 @@ public final class moe.afox.dpsandbox.cli.MainKt {
   public static final void main(java.lang.String[]);
   public static final void writeOutputsFile(java.nio.file.Path, java.util.List<moe.afox.dpsandbox.core.OutputEvent>);
   public static final void writeEventTraceFile(java.nio.file.Path, java.util.List<moe.afox.dpsandbox.core.PlayerEventTraceEvent>);
-  public static final void writeRunReportFile(java.nio.file.Path, moe.afox.dpsandbox.core.DatapackSandbox, int, java.util.List<java.lang.String>, java.util.List<moe.afox.dpsandbox.core.CommandTraceEvent>, com.google.gson.JsonObject, moe.afox.dpsandbox.core.DatapackResourceSummary, moe.afox.dpsandbox.core.DatapackCoverageReport);
+  public static final void writeRunReportFile(java.nio.file.Path, moe.afox.dpsandbox.core.DatapackSandbox, int, java.util.List<java.lang.String>, java.util.List<moe.afox.dpsandbox.core.CommandTraceEvent>, com.google.gson.JsonObject, moe.afox.dpsandbox.core.DatapackResourceSummary, moe.afox.dpsandbox.core.DatapackCoverageReport, com.google.gson.JsonObject);
+  public static void writeRunReportFile$default(java.nio.file.Path, moe.afox.dpsandbox.core.DatapackSandbox, int, java.util.List, java.util.List, com.google.gson.JsonObject, moe.afox.dpsandbox.core.DatapackResourceSummary, moe.afox.dpsandbox.core.DatapackCoverageReport, com.google.gson.JsonObject, int, java.lang.Object);
   public static final void writeManifestReportFile(java.nio.file.Path, java.util.List<moe.afox.dpsandbox.cli.ManifestResult>);
   public static final com.google.gson.JsonObject toReportJson(moe.afox.dpsandbox.cli.ManifestResult);
   public static final com.google.gson.JsonObject toReportJson(moe.afox.dpsandbox.cli.ManifestAttemptResult);
@@ -831,6 +937,7 @@ public final class moe.afox.dpsandbox.cli.RegistryInspection {
   public final java.util.List<moe.afox.dpsandbox.cli.RegistryInspectionGroup> select(moe.afox.dpsandbox.core.VersionProfile, java.lang.String);
   public final java.util.Set<java.lang.String> aliases(java.lang.String);
 }
+
 public final class moe.afox.dpsandbox.cli.RegistryInspectionGroup {
   public moe.afox.dpsandbox.cli.RegistryInspectionGroup(java.lang.String, java.util.Set<moe.afox.dpsandbox.core.ResourceLocation>);
   public final java.lang.String getName();
@@ -843,11 +950,13 @@ public final class moe.afox.dpsandbox.cli.RegistryInspectionGroup {
   public int hashCode();
   public boolean equals(java.lang.Object);
 }
-public final class moe.afox.dpsandbox.cli.Repl {
+public final class moe.afox.dpsandbox.cli.Repl implements java.lang.AutoCloseable {
   public moe.afox.dpsandbox.cli.Repl(java.lang.String, java.util.List<? extends java.nio.file.Path>, boolean, moe.afox.dpsandbox.core.UnsupportedFeatureMode, moe.afox.dpsandbox.core.DatapackSandbox);
   public moe.afox.dpsandbox.cli.Repl(java.lang.String, java.util.List, boolean, moe.afox.dpsandbox.core.UnsupportedFeatureMode, moe.afox.dpsandbox.core.DatapackSandbox, int, kotlin.jvm.internal.DefaultConstructorMarker);
   public moe.afox.dpsandbox.cli.Repl(moe.afox.dpsandbox.core.DatapackSandbox);
+  public final moe.afox.dpsandbox.cli.Repl configureCost$moe_afox_dpsandbox_cli(boolean, java.nio.file.Path, java.lang.String, moe.afox.dpsandbox.cli.CostKnobs, moe.afox.dpsandbox.cli.CostFormat);
   public final void run();
+  public void close();
   public final boolean handle(java.lang.String);
 }
 public final class moe.afox.dpsandbox.cli.Repl$inspectAdvancementProgress$$inlined$sortedBy$1<T> implements java.util.Comparator {
@@ -882,16 +991,29 @@ public final class moe.afox.dpsandbox.cli.ReplCommand extends com.github.ajalt.c
   public moe.afox.dpsandbox.cli.ReplCommand();
   public void run();
 }
+public final class moe.afox.dpsandbox.cli.ReplCommand$special$$inlined$convert$default$1 implements kotlin.jvm.functions.Function1<com.github.ajalt.clikt.core.Context, java.lang.String> {
+  public static final moe.afox.dpsandbox.cli.ReplCommand$special$$inlined$convert$default$1 INSTANCE;
+  public moe.afox.dpsandbox.cli.ReplCommand$special$$inlined$convert$default$1();
+  public final java.lang.String invoke(com.github.ajalt.clikt.core.Context);
+  public java.lang.Object invoke(java.lang.Object);
+}
+public final class moe.afox.dpsandbox.cli.ReplCommand$special$$inlined$convert$default$2 implements kotlin.jvm.functions.Function2<com.github.ajalt.clikt.parameters.options.OptionCallTransformContext, java.lang.String, moe.afox.dpsandbox.cli.CostFormat> {
+  public moe.afox.dpsandbox.cli.ReplCommand$special$$inlined$convert$default$2(com.github.ajalt.clikt.parameters.options.OptionWithValues);
+  public final moe.afox.dpsandbox.cli.CostFormat invoke(com.github.ajalt.clikt.parameters.options.OptionCallTransformContext, java.lang.String);
+  public java.lang.Object invoke(java.lang.Object, java.lang.Object);
+}
 public final class moe.afox.dpsandbox.cli.ReplPresentation {
   public static final moe.afox.dpsandbox.cli.ReplPresentation INSTANCE;
-  public final java.lang.String dashboard(java.lang.String, int, boolean, boolean, long, int, int);
-  public final java.lang.String prompt(java.lang.String, boolean, boolean);
+  public final java.lang.String dashboard(java.lang.String, int, boolean, boolean, long, int, int, boolean);
+  public static java.lang.String dashboard$default(moe.afox.dpsandbox.cli.ReplPresentation, java.lang.String, int, boolean, boolean, long, int, int, boolean, int, java.lang.Object);
+  public final java.lang.String prompt(java.lang.String, boolean, boolean, boolean);
+  public static java.lang.String prompt$default(moe.afox.dpsandbox.cli.ReplPresentation, java.lang.String, boolean, boolean, boolean, int, java.lang.Object);
   public final java.lang.String help();
+  public final java.lang.String costHelp();
   public final java.lang.String detailHelp(java.lang.String, java.lang.String);
   public final java.lang.String success(java.lang.String, java.lang.String);
   public final java.lang.String warning(java.lang.String);
 }
-
 public final class moe.afox.dpsandbox.cli.ResourceSummaryRenderer {
   public static final moe.afox.dpsandbox.cli.ResourceSummaryRenderer INSTANCE;
   public final java.util.List<java.lang.String> render(java.lang.String, moe.afox.dpsandbox.core.DatapackResourceSummary);
@@ -904,6 +1026,73 @@ public final class moe.afox.dpsandbox.cli.ResourcesCommand extends com.github.aj
 public final class moe.afox.dpsandbox.cli.RunCommand extends com.github.ajalt.clikt.core.CliktCommand {
   public moe.afox.dpsandbox.cli.RunCommand();
   public void run();
+}
+public final class moe.afox.dpsandbox.cli.RunCommand$special$$inlined$convert$default$1 implements kotlin.jvm.functions.Function1<com.github.ajalt.clikt.core.Context, java.lang.String> {
+  public static final moe.afox.dpsandbox.cli.RunCommand$special$$inlined$convert$default$1 INSTANCE;
+  public moe.afox.dpsandbox.cli.RunCommand$special$$inlined$convert$default$1();
+  public final java.lang.String invoke(com.github.ajalt.clikt.core.Context);
+  public java.lang.Object invoke(java.lang.Object);
+}
+public final class moe.afox.dpsandbox.cli.RunCommand$special$$inlined$convert$default$2 implements kotlin.jvm.functions.Function2<com.github.ajalt.clikt.parameters.options.OptionCallTransformContext, java.lang.String, moe.afox.dpsandbox.cli.CostFormat> {
+  public moe.afox.dpsandbox.cli.RunCommand$special$$inlined$convert$default$2(com.github.ajalt.clikt.parameters.options.OptionWithValues);
+  public final moe.afox.dpsandbox.cli.CostFormat invoke(com.github.ajalt.clikt.parameters.options.OptionCallTransformContext, java.lang.String);
+  public java.lang.Object invoke(java.lang.Object, java.lang.Object);
+}
+public final class moe.afox.dpsandbox.cli.RunCostEstimates implements java.lang.AutoCloseable {
+  public moe.afox.dpsandbox.cli.RunCostEstimates(moe.afox.dpsandbox.core.DatapackSandbox, java.util.List<? extends java.nio.file.Path>, java.util.Map<java.lang.String, java.lang.String>, moe.afox.dpsandbox.cli.CostKnobs, moe.afox.dpsandbox.cli.CostEstimatorClient, moe.afox.dpsandbox.cli.CostFormat);
+  public final void record(java.lang.String, java.lang.String, int, boolean);
+  public static void record$default(moe.afox.dpsandbox.cli.RunCostEstimates, java.lang.String, java.lang.String, int, boolean, int, java.lang.Object);
+  public final void print();
+  public final com.google.gson.JsonObject toJson();
+  public void close();
+}
+final class moe.afox.dpsandbox.cli.RunCostEstimates$Operation {
+  public moe.afox.dpsandbox.cli.RunCostEstimates$Operation(java.lang.String, int, moe.afox.dpsandbox.cli.CostEstimate, java.lang.String);
+  public moe.afox.dpsandbox.cli.RunCostEstimates$Operation(java.lang.String, int, moe.afox.dpsandbox.cli.CostEstimate, java.lang.String, int, kotlin.jvm.internal.DefaultConstructorMarker);
+  public final java.lang.String getLabel();
+  public final int getRepetitions();
+  public final moe.afox.dpsandbox.cli.CostEstimate getEstimate();
+  public final java.lang.String getError();
+  public final java.lang.String component1();
+  public final int component2();
+  public final moe.afox.dpsandbox.cli.CostEstimate component3();
+  public final java.lang.String component4();
+  public final moe.afox.dpsandbox.cli.RunCostEstimates$Operation copy(java.lang.String, int, moe.afox.dpsandbox.cli.CostEstimate, java.lang.String);
+  public static moe.afox.dpsandbox.cli.RunCostEstimates$Operation copy$default(moe.afox.dpsandbox.cli.RunCostEstimates$Operation, java.lang.String, int, moe.afox.dpsandbox.cli.CostEstimate, java.lang.String, int, java.lang.Object);
+  public java.lang.String toString();
+  public int hashCode();
+  public boolean equals(java.lang.Object);
+}
+final class moe.afox.dpsandbox.cli.RunCostEstimates$allocSc$1 extends kotlin.jvm.internal.PropertyReference1Impl {
+  public static final moe.afox.dpsandbox.cli.RunCostEstimates$allocSc$1 INSTANCE;
+  public java.lang.Object get(java.lang.Object);
+}
+final class moe.afox.dpsandbox.cli.RunCostEstimates$print$total$1 extends kotlin.jvm.internal.PropertyReference1Impl {
+  public static final moe.afox.dpsandbox.cli.RunCostEstimates$print$total$1 INSTANCE;
+  public java.lang.Object get(java.lang.Object);
+}
+final class moe.afox.dpsandbox.cli.RunCostEstimates$print$total$2 extends kotlin.jvm.internal.PropertyReference1Impl {
+  public static final moe.afox.dpsandbox.cli.RunCostEstimates$print$total$2 INSTANCE;
+  public java.lang.Object get(java.lang.Object);
+}
+final class moe.afox.dpsandbox.cli.RunCostEstimates$sc$1 extends kotlin.jvm.internal.PropertyReference1Impl {
+  public static final moe.afox.dpsandbox.cli.RunCostEstimates$sc$1 INSTANCE;
+  public java.lang.Object get(java.lang.Object);
+}
+public final class moe.afox.dpsandbox.cli.ScReference {
+  public moe.afox.dpsandbox.cli.ScReference(java.lang.String, double, double);
+  public final java.lang.String getCommand();
+  public final double getCycles();
+  public final double getAllocBytes();
+  public final com.google.gson.JsonObject toJson();
+  public final java.lang.String component1();
+  public final double component2();
+  public final double component3();
+  public final moe.afox.dpsandbox.cli.ScReference copy(java.lang.String, double, double);
+  public static moe.afox.dpsandbox.cli.ScReference copy$default(moe.afox.dpsandbox.cli.ScReference, java.lang.String, double, double, int, java.lang.Object);
+  public java.lang.String toString();
+  public int hashCode();
+  public boolean equals(java.lang.Object);
 }
 public final class moe.afox.dpsandbox.cli.ServeCommand extends com.github.ajalt.clikt.core.CliktCommand {
   public moe.afox.dpsandbox.cli.ServeCommand();

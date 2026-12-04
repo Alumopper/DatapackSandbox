@@ -58,13 +58,23 @@ object TextComponents {
         context: ExecutionContext = ExecutionContext(),
         viewer: SandboxPlayer? = null,
         location: SourceLocation? = null,
-    ): ResolvedTextComponent = Resolver(world, context, viewer, location).resolve(component)
+    ): ResolvedTextComponent = resolve(component, world, context, viewer, location, false)
+
+    internal fun resolve(
+        component: JsonElement,
+        world: SandboxWorld,
+        context: ExecutionContext,
+        viewer: SandboxPlayer?,
+        location: SourceLocation?,
+        formatNbtNumbers: Boolean,
+    ): ResolvedTextComponent = Resolver(world, context, viewer, location, formatNbtNumbers).resolve(component)
 
     private class Resolver(
         private val world: SandboxWorld,
         private val context: ExecutionContext,
         private val viewer: SandboxPlayer?,
         private val location: SourceLocation?,
+        private val formatNbtNumbers: Boolean,
     ) {
         fun resolve(component: JsonElement): ResolvedTextComponent = resolveElement(component, TextStyle()).merged()
 
@@ -192,12 +202,40 @@ object TextComponents {
                         location,
                     )
                 }
+            val interpret = root.boolean("interpret") == true
+            if (formatNbtNumbers &&
+                !interpret &&
+                values.isNotEmpty() &&
+                values.all { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+            ) {
+                val separator = root.get("separator")?.let { resolveElement(it, style) } ?: listOf(style.segment(", "))
+                val plain = root.boolean("plain") == true
+                val numberStyle = if (plain) style else style.copy(color = "gold")
+                val suffixStyle = if (plain) style else style.copy(color = "red")
+                return buildList {
+                    values.forEachIndexed { index, value ->
+                        if (index > 0) addAll(separator)
+                        val number = value.asNumber
+                        add(numberStyle.segment(number.toString()))
+                        val suffix =
+                            when (number) {
+                                is Byte -> "b"
+                                is Short -> "s"
+                                is Long -> "L"
+                                is Float -> "f"
+                                is Double -> "d"
+                                else -> ""
+                            }
+                        if (suffix.isNotEmpty()) add(suffixStyle.segment(suffix))
+                    }
+                }
+            }
             val separator = root.get("separator")?.let { resolveElement(it, style).merged().plain } ?: ", "
             val plain =
                 values.joinToString(separator = separator) { value ->
                     if (value.isJsonPrimitive && value.asJsonPrimitive.isString) value.asString else JsonValues.render(value)
                 }
-            if (root.boolean("interpret") == true && plain.isNotBlank()) {
+            if (interpret && plain.isNotBlank()) {
                 return resolveElement(parse(plain, location), style)
             }
             return listOf(style.segment(plain))
@@ -252,4 +290,7 @@ private fun JsonObject.primitiveText(name: String): String = string(name) ?: get
 private fun JsonObject.requiredString(name: String): String =
     string(name) ?: throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Text component requires string '$name'")
 
-private fun JsonObject.boolean(name: String): Boolean? = get(name)?.takeIf { it.isJsonPrimitive }?.asBoolean
+private fun JsonObject.boolean(name: String): Boolean? =
+    get(name)?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive?.let {
+        if (it.isNumber) it.asByte != 0.toByte() else it.asBoolean
+    }

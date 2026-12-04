@@ -39,13 +39,14 @@ internal data class CostKnobs(
     fun forWorld(sandbox: DatapackSandbox, command: String): CostKnobs {
         val players = sandbox.world.players
         val kind = entityKind ?: if (playerItems != null || players.isNotEmpty() && usesPlayers(sandbox, command)) "player" else null
-        val inventorySize = if (kind == "player") {
-            players.values.maxOfOrNull { player ->
-                player.inventory.count { item -> item.count > 0 && item.id != ResourceLocation("minecraft", "air") }
-            } ?: 0
-        } else {
-            null
-        }
+        val inventorySize =
+            if (kind == "player") {
+                players.values.maxOfOrNull { player ->
+                    player.inventory.count { item -> item.count > 0 && item.id != ResourceLocation("minecraft", "air") }
+                } ?: 0
+            } else {
+                null
+            }
         return CostKnobs(
             entities = entities ?: if (kind == "player") players.size else sandbox.world.entities.size,
             nbtSize = nbtSize ?: maxNbtSize(sandbox.world.storages.values),
@@ -80,24 +81,32 @@ internal data class CostKnobs(
             if (tokens.take(2) == listOf("random", "roll")) return true
             if (tokens.any { token ->
                     token.substringBefore('[') in setOf("@a", "@p", "@r") ||
-                        token.startsWith('@') && PLAYER_TYPE_FILTER.containsMatchIn(token) ||
+                        token.startsWith('@') &&
+                        PLAYER_TYPE_FILTER.containsMatchIn(token) ||
                         token in sandbox.world.players
                 }
-            ) return true
+            ) {
+                return true
+            }
             if (tokens.any { it.substringBefore('[') == "@s" } &&
                 tokens.zipWithNext().none { (first, second) -> first == "as" && second.substringBefore('[') in setOf("@e", "@n") }
-            ) return true
+            ) {
+                return true
+            }
 
             val functionIndex = tokens.indexOfLast { it == "function" }
             if (functionIndex < 0) continue
             val reference = tokens.getOrNull(functionIndex + 1) ?: continue
-            val ids = when (reference) {
-                "#minecraft:load" -> sandbox.datapack.loadFunctions
-                "#minecraft:tick" -> sandbox.datapack.tickFunctions
-                else -> functionReferences(sandbox, reference, visitedTags)
-            }
+            val ids =
+                when (reference) {
+                    "#minecraft:load" -> sandbox.datapack.loadFunctions
+                    "#minecraft:tick" -> sandbox.datapack.tickFunctions
+                    else -> functionReferences(sandbox, reference, visitedTags)
+                }
             ids.filter(visited::add).forEach { id ->
-                sandbox.datapack.functions[id]?.lines?.forEach { pending.addLast(it.command) }
+                sandbox.datapack.functions[id]
+                    ?.lines
+                    ?.forEach { pending.addLast(it.command) }
             }
         }
         return false
@@ -119,15 +128,16 @@ internal data class CostKnobs(
         var largest = 1
         val remaining = ArrayDeque<JsonElement>(storages)
         while (remaining.isNotEmpty()) {
-            val (size, children) = when (val element = remaining.removeLast()) {
-                is JsonObject -> {
-                    element.size() to element.asMap().values
+            val (size, children) =
+                when (val element = remaining.removeLast()) {
+                    is JsonObject -> {
+                        element.size() to element.asMap().values
+                    }
+                    is JsonArray -> {
+                        element.size() to element
+                    }
+                    else -> continue
                 }
-                is JsonArray -> {
-                    element.size() to element
-                }
-                else -> continue
-            }
             if (size >= 1_000_000) return 1_000_000
             largest = maxOf(largest, size)
             children.forEach { if (it.isJsonArray || it.isJsonObject) remaining.addLast(it) }
@@ -166,13 +176,14 @@ internal data class CostKnobs(
         val id = tokens.getOrNull(start + 4)?.let { ResourceLocation.parse(it) }
         val criterion = tokens.getOrNull(start + 5)?.takeIf { mode == "only" }
         val relevant = advancementTargets(definitions, mode, id)
-        return relevant.isNotEmpty() && relevant.all { definition ->
-            players.all { player ->
-                player.advancementProgress[definition.id]?.let { progress ->
-                    if (criterion != null) progress.criteria[criterion] == true else progress.isDone(definition.requirements)
-                } == true
+        return relevant.isNotEmpty() &&
+            relevant.all { definition ->
+                players.all { player ->
+                    player.advancementProgress[definition.id]?.let { progress ->
+                        if (criterion != null) progress.criteria[criterion] == true else progress.isDone(definition.requirements)
+                    } == true
+                }
             }
-        }
     }
 
     private fun advancementTargets(
@@ -209,7 +220,11 @@ internal data class CostKnobs(
     }
 }
 
-internal data class ScReference(val command: String, val cycles: Double, val allocBytes: Double) {
+internal data class ScReference(
+    val command: String,
+    val cycles: Double,
+    val allocBytes: Double,
+) {
     fun toJson(): JsonObject =
         JsonObject().apply {
             addProperty("command", command)
@@ -258,7 +273,12 @@ internal class CostEstimate(
             appendLine("Top 5 hotspot nodes")
             json.getAsJsonArray("top_hotspots").take(5).forEach { item ->
                 val node = item.asJsonObject
-                val operation = node.get("operation")?.takeUnless(JsonElement::isJsonNull)?.asString.orEmpty()
+                val operation =
+                    node
+                        .get("operation")
+                        ?.takeUnless(JsonElement::isJsonNull)
+                        ?.asString
+                        .orEmpty()
                 val label = operation.ifBlank { node.get("node_type").asString }
                 val cpuShare = decimal(node.get("cycles_share_pct").asDouble, 2)
                 val allocationShare = decimal(node.get("alloc_share_pct").asDouble, 2)
@@ -271,7 +291,11 @@ internal class CostEstimate(
                 val bounds = symbolic.getAsJsonObject("big_o")
                 for (metric in listOf("cycles", "alloc_bytes")) {
                     appendLine("  $metric  ${bounds.get(metric).asString}")
-                    symbolic.get(metric).asString.lineSequence().forEach { appendLine("  $it") }
+                    symbolic
+                        .get(metric)
+                        .asString
+                        .lineSequence()
+                        .forEach { appendLine("  $it") }
                 }
                 symbolic.getAsJsonArray("coefficients")?.forEach { appendLine("  ${it.asString}") }
             }
@@ -359,14 +383,15 @@ internal class CostEstimatorClient(
             }
         val reply =
             try {
-                active.exchange("response", 10) {
-                    active.input.write(request.toString())
-                    active.input.newLine()
-                    active.input.flush()
-                    active.readObject()
-                }.also {
-                    require(it.get("id").asLong == id && it.get("ok").asJsonPrimitive.isBoolean)
-                }
+                active
+                    .exchange("response", 10) {
+                        active.input.write(request.toString())
+                        active.input.newLine()
+                        active.input.flush()
+                        active.readObject()
+                    }.also {
+                        require(it.get("id").asLong == id && it.get("ok").asJsonPrimitive.isBoolean)
+                    }
             } catch (error: RuntimeException) {
                 throw resetWorker(active, "Could not read a CostFuzzer response", error)
             }
@@ -384,17 +409,27 @@ internal class CostEstimatorClient(
 
     private fun startWorker(): Worker {
         val cwd = Path.of("").toAbsolutePath().normalize()
-        val codeSource = runCatching { Path.of(javaClass.protectionDomain.codeSource.location.toURI()) }.getOrNull()
-        val repoRoot = sequenceOf(cwd, codeSource).filterNotNull().flatMap { path ->
-            generateSequence(path) { it.parent }
-        }.firstOrNull { Files.isRegularFile(it.resolve("settings.gradle.kts")) && Files.isDirectory(it.resolve("cli")) } ?: cwd
+        val codeSource =
+            runCatching {
+                Path.of(
+                    javaClass.protectionDomain.codeSource.location
+                        .toURI(),
+                )
+            }.getOrNull()
+        val repoRoot =
+            sequenceOf(cwd, codeSource)
+                .filterNotNull()
+                .flatMap { path ->
+                    generateSequence(path) { it.parent }
+                }.firstOrNull { Files.isRegularFile(it.resolve("settings.gradle.kts")) && Files.isDirectory(it.resolve("cli")) } ?: cwd
         val sibling = Path.of("..", "DatapackSandbox-CostFuzzer")
         val defaultBundle = sibling.resolve("dist/costfuzzer_v1")
         val candidates = listOf(repoRoot.resolve(defaultBundle).normalize(), cwd.resolve(defaultBundle).normalize())
         val directory =
-            (bundle ?: System.getenv("DPS_COST_BUNDLE")?.takeIf(String::isNotBlank)?.let(Path::of)
-                ?: candidates.firstOrNull { Files.isRegularFile(it.resolve("predict_command.py")) } ?: candidates.first())
-                .toAbsolutePath()
+            (
+                bundle ?: System.getenv("DPS_COST_BUNDLE")?.takeIf(String::isNotBlank)?.let(Path::of)
+                    ?: candidates.firstOrNull { Files.isRegularFile(it.resolve("predict_command.py")) } ?: candidates.first()
+            ).toAbsolutePath()
                 .normalize()
         val script = directory.resolve("predict_command.py")
         if (!Files.isRegularFile(script)) {
@@ -434,7 +469,12 @@ internal class CostEstimatorClient(
     private fun resetWorker(active: Worker, message: String, error: RuntimeException): CostEstimationException {
         worker = null
         active.shutdown(graceful = false)
-        val stderr = active.stderr().lineSequence().lastOrNull { it.isNotBlank() }?.trim()
+        val stderr =
+            active
+                .stderr()
+                .lineSequence()
+                .lastOrNull { it.isNotBlank() }
+                ?.trim()
         val details = listOfNotNull(error.message, stderr).filter(String::isNotBlank).distinct().joinToString(". ")
         return CostEstimationException(if (details.isBlank()) message else "$message. $details", error)
     }
@@ -446,7 +486,9 @@ internal class CostEstimatorClient(
         worker = null
     }
 
-    private class Worker(private val process: Process) {
+    private class Worker(
+        private val process: Process,
+    ) {
         var phase6Scenarios = false
         val input = process.outputStream.bufferedWriter(Charsets.UTF_8)
         private val output = process.inputStream.bufferedReader(Charsets.UTF_8)

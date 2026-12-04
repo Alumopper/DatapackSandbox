@@ -29,17 +29,18 @@ internal class RunCostEstimates(
         repetitions: Int = 1,
         empty: Boolean = false,
     ) {
-        operations += try {
-            val estimate =
-                if (empty) {
-                    CostEstimate.zero()
-                } else {
-                    client.estimate(command = command, packs = packs, knobs = knobs.forWorld(sandbox, command), functions = functions)
-                }
-            Operation(label, repetitions, estimate)
-        } catch (error: CostEstimationException) {
-            Operation(label, repetitions, error = error.message ?: "Prediction failed")
-        }
+        operations +=
+            try {
+                val estimate =
+                    if (empty) {
+                        CostEstimate.zero()
+                    } else {
+                        client.estimate(command = command, packs = packs, knobs = knobs.forWorld(sandbox, command), functions = functions)
+                    }
+                Operation(label, repetitions, estimate)
+            } catch (error: CostEstimationException) {
+                Operation(label, repetitions, error = error.message ?: "Prediction failed")
+            }
     }
 
     fun print() {

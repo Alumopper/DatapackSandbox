@@ -246,7 +246,7 @@ private data class NbtPath(
     fun getOrCreate(root: JsonElement, factory: () -> JsonElement): List<JsonElement> = walk(root, parts.size, factory)
 
     private fun walk(root: JsonElement, count: Int, factory: (() -> JsonElement)?): List<JsonElement> {
-        if (rootFilter != null && !matchesNbt(root, rootFilter)) return emptyList()
+        if (rootFilter != null && !matchesNbt(root, rootFilter, ::matchesRootScalar)) return emptyList()
         var current = listOf(root)
         for (index in 0 until count) {
             val part = parts[index]
@@ -351,6 +351,25 @@ private data class NbtPath(
     }
 
     private fun PathPart.Field.matches(value: JsonElement): Boolean = expected == null || matchesNbt(value, expected)
+
+    private fun matchesRootScalar(actual: JsonElement, expected: JsonElement): Boolean {
+        fun number(value: JsonPrimitive): Number? =
+            when {
+                value.isBoolean -> if (value.asBoolean) 1.toByte() else 0.toByte()
+                value.isNumber ->
+                    when (val tag = value.asNumber) {
+                        is Byte, is Short, is Int, is Long, is Float, is Double -> tag
+                        else -> snbtNumber(value.asString)
+                    }
+                else -> null
+            }
+
+        if (actual !is JsonPrimitive || expected !is JsonPrimitive || actual.isString || expected.isString) {
+            return actual == expected
+        }
+        val actualNumber = number(actual) ?: return actual == expected
+        return actualNumber == number(expected)
+    }
 
     private fun existingIndex(
         index: Int,
@@ -509,6 +528,22 @@ private data class NbtPath(
     }
 }
 
+private val snbtInteger = Regex("[-+]?\\d+")
+private val snbtDecimal = Regex("[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?")
+
+private fun snbtNumber(token: String): Number? {
+    if (snbtInteger.matches(token)) return token.toIntOrNull() ?: token.toLongOrNull()
+    val value = token.dropLast(1)
+    return when (token.lastOrNull()?.lowercaseChar()) {
+        'b' -> value.takeIf(snbtInteger::matches)?.toByteOrNull()
+        's' -> value.takeIf(snbtInteger::matches)?.toShortOrNull()
+        'l' -> value.takeIf(snbtInteger::matches)?.toLongOrNull()
+        'f' -> value.takeIf(snbtDecimal::matches)?.toFloatOrNull()
+        'd' -> value.takeIf(snbtDecimal::matches)?.toDoubleOrNull()
+        else -> token.takeIf(snbtDecimal::matches)?.toDoubleOrNull()
+    }
+}
+
 private class SnbtParser(
     private val input: String,
 ) {
@@ -603,20 +638,7 @@ private class SnbtParser(
         return when {
             token.equals("true", ignoreCase = true) -> JsonPrimitive(true)
             token.equals("false", ignoreCase = true) -> JsonPrimitive(false)
-            token.matches(Regex("[-+]?\\d+[bBsSlL]")) -> JsonPrimitive(token.dropLast(1).toLong())
-            token.matches(Regex("[-+]?\\d+")) -> JsonPrimitive(token.toLong())
-            token.matches(
-                Regex("[-+]?(\\d+\\.?\\d*|\\.\\d+)([eE][-+]?\\d+)?[fFdD]?"),
-            ) ->
-                JsonPrimitive(
-                    token
-                        .removeSuffix("f")
-                        .removeSuffix("F")
-                        .removeSuffix("d")
-                        .removeSuffix("D")
-                        .toDouble(),
-                )
-            else -> JsonPrimitive(token)
+            else -> snbtNumber(token)?.let(::JsonPrimitive) ?: JsonPrimitive(token)
         }
     }
 

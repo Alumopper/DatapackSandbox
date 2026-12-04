@@ -23,9 +23,19 @@ class RunAndReplCostTest : RunCommandTestSupport() {
                 main(
                     (
                         listOf(
-                            "run", "--pack", pack.toString(), "--load", "--ticks", "3",
-                            "--function", "demo:bump", "--command", "scoreboard players add #x test 2",
-                            "--cost", "--report-file", report.toString(),
+                            "run",
+                            "--pack",
+                            pack.toString(),
+                            "--load",
+                            "--ticks",
+                            "3",
+                            "--function",
+                            "demo:bump",
+                            "--command",
+                            "scoreboard players add #x test 2",
+                            "--cost",
+                            "--report-file",
+                            report.toString(),
                         ) + writeCostWorkerFixture(temp.resolve("bundle"))
                     ).toTypedArray(),
                 )
@@ -70,11 +80,19 @@ class RunAndReplCostTest : RunCommandTestSupport() {
     fun `26_3 inline predicate and compute execute with cost estimates`() {
         val args =
             listOf(
-                "run", "--version", "26.3", "--cost-format", "sc",
-                "--command", "compute default integer 5",
-                "--command", "execute if predicate {type:\"minecraft:random_chance\",chance:1.0} run say inline-ok",
-                "--command", "data modify storage probe:test value set compute default integer {type:\"minecraft:add\",inputs:[2,3]}",
-                "--command", "data get storage probe:test value",
+                "run",
+                "--version",
+                "26.3",
+                "--cost-format",
+                "sc",
+                "--command",
+                "compute default integer 5",
+                "--command",
+                "execute if predicate {type:\"minecraft:random_chance\",chance:1.0} run say inline-ok",
+                "--command",
+                "data modify storage probe:test value set compute default integer {type:\"minecraft:add\",inputs:[2,3]}",
+                "--command",
+                "data get storage probe:test value",
             ) + writeCostWorkerFixture(temp.resolve("bundle"), schema = 10)
         val output = captureStdout { main(args.toTypedArray()) }
 

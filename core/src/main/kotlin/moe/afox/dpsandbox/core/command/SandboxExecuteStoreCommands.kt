@@ -125,8 +125,8 @@ private fun DatapackSandbox.scaledStoreValue(
     }
     val scaled = value * scale
     return when (typeText) {
-        "byte" -> JsonPrimitive(scaled.toInt().toByte().toInt())
-        "short" -> JsonPrimitive(scaled.toInt().toShort().toInt())
+        "byte" -> JsonPrimitive(scaled.toInt().toByte())
+        "short" -> JsonPrimitive(scaled.toInt().toShort())
         "int" -> JsonPrimitive(scaled.toInt())
         "long" -> JsonPrimitive(scaled.toLong())
         "float" -> JsonPrimitive(scaled.toFloat())

@@ -281,6 +281,11 @@ internal object SpecialEntitySupport {
         relation: String,
         world: SandboxWorld,
     ): SandboxEntity? {
+        if (relation == "origin") {
+            if (entity?.type != ResourceLocation("minecraft", "item")) return null
+            val uuid = entity.nbt.get("Thrower")?.let(::uuidFromValue) ?: return null
+            return world.entities.firstOrNull { it.uuid == uuid }
+        }
         if (entity?.type != interaction) return null
         val key =
             when (relation) {
@@ -344,13 +349,18 @@ internal object SpecialEntitySupport {
         when (type) {
             blockDisplay ->
                 nbt.get("block_state")?.let { blockState ->
-                    val root = blockState.requireObject("block display block_state", location)
-                    val name =
-                        root.get("Name")
-                            ?: inputError("block display block_state requires Name", location)
-                    ResourceLocation.parse(name.requireString("block display block_state.Name", location))
-                    root.get("Properties")?.requireObject("block display block_state.Properties", location)?.entrySet()?.forEach { (key, value) ->
-                        if (!value.isJsonPrimitive) inputError("block display property '$key' must be a primitive", location)
+                    if (blockState.isJsonPrimitive) {
+                        ResourceLocation.parse(blockState.requireString("block display block_state", location))
+                    } else {
+                        val root = blockState.requireObject("block display block_state", location)
+                        val id =
+                            root.get("id") ?: root.get("Name")
+                                ?: inputError("block display block_state requires id or Name", location)
+                        ResourceLocation.parse(id.requireString("block display block_state id", location))
+                        val properties = root.get("properties") ?: root.get("Properties")
+                        properties?.requireObject("block display block_state properties", location)?.entrySet()?.forEach { (key, value) ->
+                            if (!value.isJsonPrimitive) inputError("block display property '$key' must be a primitive", location)
+                        }
                     }
                 }
             itemDisplay -> nbt.validateEnum("item_display", itemDisplayValues, location)

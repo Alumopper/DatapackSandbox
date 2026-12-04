@@ -1086,6 +1086,22 @@ class SandboxBehaviorTest {
     }
 
     @Test
+    fun `renders numeric nbt text with its type suffix and styles`() {
+        val sandbox = createFunctionSandboxFromString("26.2", "", defaultPlayerName = "Steve")
+        sandbox.executeCommand("data modify storage demo:text amount set value 2.5f")
+        sandbox.executeCommand("""tellraw @a {nbt:"amount",storage:"demo:text",interpret:false}""")
+        sandbox.executeCommand("""tellraw @a {nbt:"amount",storage:"demo:text",interpret:false,plain:true}""")
+        sandbox.executeCommand("""tellraw @a {nbt:"amount",storage:"demo:text",plain:1b}""")
+
+        val (styled, plain, plainByte) = sandbox.world.outputs.filter { it.command == "tellraw" }
+        assertEquals("2.5f", styled.text)
+        assertEquals(listOf("2.5" to "gold", "f" to "red"), styled.segments.map { it.text to it.color })
+        assertEquals("2.5f", plain.text)
+        assertEquals(listOf(null), plain.segments.map { it.color })
+        assertEquals(plain.segments, plainByte.segments)
+    }
+
+    @Test
     fun `lists scoreboard objectives without requiring an objective argument`() {
         val sandbox = createSandbox("26.1.2", listOf(fixturePack()))
 

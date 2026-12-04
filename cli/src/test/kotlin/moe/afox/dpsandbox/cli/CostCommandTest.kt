@@ -70,7 +70,9 @@ internal fun writeCostWorkerFixture(bundle: Path, schema: Int = 5): List<String>
                             .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                             .redirectError(ProcessBuilder.Redirect.DISCARD)
                             .start()
-                    if (process.waitFor(3, TimeUnit.SECONDS)) process.exitValue() == 0 else {
+                    if (process.waitFor(3, TimeUnit.SECONDS)) {
+                        process.exitValue() == 0
+                    } else {
                         process.destroyForcibly()
                         false
                     }
@@ -118,9 +120,10 @@ class CostCommandTest : RunCommandTestSupport() {
     @Test
     fun `cost command prints both enchant frequency profiles`() {
         val options = writeCostWorkerFixture(temp.resolve("enchant-bundle"), 10)
-        val output = captureStdout {
-            main((listOf("cost", "--command", "enchant @a minecraft:sharpness 5") + options).toTypedArray())
-        }
+        val output =
+            captureStdout {
+                main((listOf("cost", "--command", "enchant @a minecraft:sharpness 5") + options).toTypedArray())
+            }
         assertContains(output, "low_frequency: 100.00 sc (interpolated)")
         assertContains(output, "high_frequency: 20.00 sc (interpolated)")
     }
@@ -140,8 +143,22 @@ class CostCommandTest : RunCommandTestSupport() {
         val pack = writeDependencyPack(temp.resolve("pack"), "reward", "say test reward\n")
         val args =
             listOf(
-                "cost", "--pack", pack.toString(), "--function", "demo:reward", "--entities", "20",
-                "--nbt-size", "16", "--macro-pool", "3", "--adv-state", "granted", "--json", "--cost-format", "sc",
+                "cost",
+                "--pack",
+                pack.toString(),
+                "--function",
+                "demo:reward",
+                "--entities",
+                "20",
+                "--nbt-size",
+                "16",
+                "--macro-pool",
+                "3",
+                "--adv-state",
+                "granted",
+                "--json",
+                "--cost-format",
+                "sc",
             )
         val output = captureStdout { main((args + options).toTypedArray()) }
         val result = JsonParser.parseString(output).asJsonObject
@@ -166,23 +183,49 @@ class CostCommandTest : RunCommandTestSupport() {
         val bundle = temp.resolve("worker")
         val options = writeCostWorkerFixture(bundle)
         CostEstimatorClient(bundle, options.last()).use { estimator ->
-            assertEquals(1, estimator.estimate(command = "say 喵").json.get("sequence").asInt)
+            assertEquals(
+                1,
+                estimator
+                    .estimate(command = "say 喵")
+                    .json
+                    .get("sequence")
+                    .asInt,
+            )
             val error = assertFailsWith<CostEstimationException> { estimator.estimate(command = "invalid") }
             assertEquals("bad test command", error.message)
             val next = estimator.estimate(command = "say 喵 again")
             assertEquals(3, next.json.get("sequence").asInt)
-            assertEquals("say 喵 again", next.json.getAsJsonObject("request").get("command").asString)
+            assertEquals(
+                "say 喵 again",
+                next.json
+                    .getAsJsonObject("request")
+                    .get("command")
+                    .asString,
+            )
         }
     }
 
     @Test
     fun `cost passes player scenario options to schema 6 through 10 workers`() {
         for ((schema, items) in listOf(6 to 36, 7 to 0, 8 to 12, 9 to 36, 10 to 12)) {
-            val args = listOf(
-                "cost", "--command", "data get entity @s Health", "--entity-kind", "player", "--player-items", "$items", "--json",
-            ) + writeCostWorkerFixture(temp.resolve("bundle-$schema"), schema)
+            val args =
+                listOf(
+                    "cost",
+                    "--command",
+                    "data get entity @s Health",
+                    "--entity-kind",
+                    "player",
+                    "--player-items",
+                    "$items",
+                    "--json",
+                ) + writeCostWorkerFixture(temp.resolve("bundle-$schema"), schema)
             val output = captureStdout { main(args.toTypedArray()) }
-            val knobs = JsonParser.parseString(output).asJsonObject.getAsJsonObject("request").getAsJsonObject("knobs")
+            val knobs =
+                JsonParser
+                    .parseString(output)
+                    .asJsonObject
+                    .getAsJsonObject("request")
+                    .getAsJsonObject("knobs")
             assertEquals("player", knobs.get("entity_kind").asString)
             assertEquals(items, knobs.get("player_nbt_items").asInt)
         }
