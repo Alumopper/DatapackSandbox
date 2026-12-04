@@ -29,6 +29,6 @@ world queries and mutations are rejected. Standard input EOF cancels the session
 wakes a suspended execution, and joins its worker. Source statements, logical stacks,
 and variable addresses are responsibilities of the MCFPP adapter.
 
-The same patch restores the local bundled 26.3 profile (data version 5023, data pack
-format 121), `compute`, native floating point data writes, and inline numeric predicates.
+The runtime defaults to Minecraft 26.3 (data version 5023, data pack format 121).
+The 26.3 profile supports `compute`, native floating point data writes, and inline numeric predicates.
 Build with `./gradlew :cli:fatJar`; the artifact is `cli/build/libs/datapack-sandbox-cli.jar`.
