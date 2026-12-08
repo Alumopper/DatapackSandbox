@@ -2,6 +2,7 @@ package moe.afox.dpsandbox.core.command
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import moe.afox.dpsandbox.core.AdvancementUpdate
+import moe.afox.dpsandbox.core.CommandFailure
 import moe.afox.dpsandbox.core.CommandToken
 import moe.afox.dpsandbox.core.CommandTokenizer
 import moe.afox.dpsandbox.core.DatapackSandbox
@@ -21,13 +22,18 @@ import moe.afox.dpsandbox.core.unsupportedFeature
 internal fun DatapackSandbox.executeSchedule(
     tokens: List<CommandToken>,
     location: SourceLocation?,
-) {
+): Int? {
     requireSize(tokens, 2, "schedule <function|clear> ...", location)
     if (tokens[1].text == "clear") {
         requireSize(tokens, 3, "schedule clear <id>", location)
-        val id = ResourceLocation.parse(tokens[2].text)
-        val removed = world.scheduledFunctions.count { it.id == id }
-        world.scheduledFunctions.removeIf { it.id == id }
+        val tag = tokens[2].text.startsWith("#")
+        if (profile.id == "26.3" && tag) {
+            throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Schedule clear requires a function identifier", location)
+        }
+        val id = ResourceLocation.parse(tokens[2].text.removePrefix("#"))
+        val removed = world.scheduledFunctions.count { it.id == id && it.isTag == tag }
+        if (profile.id == "26.3" && removed == 0) throw CommandFailure("No scheduled callbacks for '$id'", location)
+        world.scheduledFunctions.removeIf { it.id == id && it.isTag == tag }
         world.recordOutput(
             "schedule clear",
             "data",
@@ -39,24 +45,35 @@ internal fun DatapackSandbox.executeSchedule(
                     payload.addProperty("remaining", world.scheduledFunctions.size)
                 },
         )
-        return
+        return if (profile.id == "26.3") removed else null
     }
     requireSize(tokens, 4, "schedule function <id> <time> [append|replace]", location)
     if (tokens[1].text != "function") {
         unsupportedFeature("Only 'schedule function' and 'schedule clear' are implemented", profile.id, location)
     }
-    val id = ResourceLocation.parse(tokens[2].text)
+    val id = ResourceLocation.parse(tokens[2].text.removePrefix("#"))
+    val tag = tokens[2].text.startsWith("#")
+    if (tag) {
+        resolveFunctionTag(id, location)
+    } else if (profile.id == "26.3") {
+        val function = datapack.functions[id] ?: throw CommandFailure("Function '$id' was not found", location)
+        if (function.hasMacros) throw CommandFailure("Cannot schedule macro function '$id' directly", location)
+    }
     val delay = parseTime(tokens[3].text, location)
+    if (profile.id == "26.3" && delay == 0L) throw CommandFailure("Schedule delay must be at least one tick", location)
+    if (delay <= 0) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Schedule delay must be at least one tick", location)
     val mode = tokens.getOrNull(4)?.text ?: "replace"
     var replaced = 0
     if (mode == "replace") {
-        replaced = world.scheduledFunctions.count { it.id == id }
-        world.scheduledFunctions.removeIf { it.id == id }
+        replaced = world.scheduledFunctions.count { it.id == id && it.isTag == tag }
+        world.scheduledFunctions.removeIf { it.id == id && it.isTag == tag }
     } else if (mode != "append") {
         unsupportedFeature("Unsupported schedule mode '$mode'", profile.id, location)
     }
     val dueTick = world.gameTime + delay
-    world.scheduledFunctions += ScheduledFunction(id, dueTick)
+    if (profile.id != "26.3" || world.scheduledFunctions.none { it.id == id && it.isTag == tag && it.dueTick == dueTick }) {
+        world.scheduledFunctions += ScheduledFunction(id, dueTick).also { it.isTag = tag }
+    }
     world.recordOutput(
         "schedule function",
         "data",
@@ -71,6 +88,7 @@ internal fun DatapackSandbox.executeSchedule(
                 payload.addProperty("scheduledCount", world.scheduledFunctions.size)
             },
     )
+    return if (profile.id == "26.3") Math.floorMod(dueTick, Int.MAX_VALUE) else null
 }
 
 internal fun DatapackSandbox.executeSetWorldSpawn(
@@ -78,9 +96,8 @@ internal fun DatapackSandbox.executeSetWorldSpawn(
     location: SourceLocation?,
     context: ExecutionContext,
 ) {
-    val position = if (tokens.size >= 4) parsePosition(tokens, 1, context, location) else context.position
-    val angle = tokens.getOrNull(if (tokens.size >= 4) 4 else 1)?.text?.let { parseDouble(it, "spawn angle", location) }
-    world.worldSpawn = SpawnPoint(position = position, dimension = ResourceLocation("minecraft", "overworld"), angle = angle)
+    world.worldSpawn = commandSpawnPoint(tokens, 1, context, location)
+    val position = world.worldSpawn.position
     world.recordOutput(
         "setworldspawn",
         "data",
@@ -90,6 +107,29 @@ internal fun DatapackSandbox.executeSetWorldSpawn(
                 payload.add("spawn", spawnPointOutput(world.worldSpawn, location))
             },
     )
+}
+
+private fun DatapackSandbox.commandSpawnPoint(tokens: List<CommandToken>, index: Int, context: ExecutionContext, location: SourceLocation?): SpawnPoint {
+    val count = tokens.size - index
+    if (count !in setOf(0, 3, 4, 5) || (profile.id == "26.3" && count == 4)) {
+        throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Expected spawn position and optional rotation", location)
+    }
+    val position =
+        if (count == 0) {
+            context.position
+        } else {
+            val coordinates = tokens.subList(index, index + 3)
+            if (coordinates.any { !it.text.startsWith("~") && !it.text.startsWith("^") && it.text.toIntOrNull() == null }) {
+                throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Expected integer block coordinates", location)
+            }
+            parsePosition(tokens, index, context, location)
+        }
+    val pos =
+        moe.afox.dpsandbox.core
+            .Position(kotlin.math.floor(position.x), kotlin.math.floor(position.y), kotlin.math.floor(position.z))
+    val yaw = tokens.getOrNull(index + 3)?.let { parseRotation(it.text, context.yaw, "yaw", location) }
+    val pitch = tokens.getOrNull(index + 4)?.let { parseRotation(it.text, context.pitch, "pitch", location) }
+    return SpawnPoint(pos, context.dimension, yaw).also { it.pitch = pitch }
 }
 
 internal fun DatapackSandbox.executeSpawnPoint(
@@ -103,16 +143,15 @@ internal fun DatapackSandbox.executeSpawnPoint(
             resolvePlayers(targetToken, location, context)
         } else {
             listOf(
-                context.entity as? SandboxPlayer ?: world.players.values.firstOrNull()
+                context.entity as? SandboxPlayer
                     ?: throw SandboxException(DiagnosticCode.COMMAND_ERROR, "spawnpoint requires a target player", location),
             )
         }
     val posIndex = if (targetToken != null && !isCoordinateToken(targetToken)) 2 else 1
-    val position = if (tokens.size >= posIndex + 3) parsePosition(tokens, posIndex, context, location) else context.position
-    val angle = tokens.getOrNull(posIndex + 3)?.text?.let { parseDouble(it, "spawn angle", location) }
-    targets.forEach {
-        it.spawnPoint = SpawnPoint(position = position, dimension = it.dimension, angle = angle)
-    }
+    val spawn = commandSpawnPoint(tokens, posIndex, context, location)
+    val position = spawn.position
+    val angle = spawn.angle
+    targets.forEach { it.spawnPoint = spawn.copy().also { copy -> copy.pitch = spawn.pitch } }
     world.recordOutput(
         "spawnpoint",
         "data",
@@ -367,10 +406,13 @@ internal fun DatapackSandbox.executeWorldBorder(
 internal fun DatapackSandbox.executeAdvancement(
     tokens: List<CommandToken>,
     location: SourceLocation?,
-) {
+    context: ExecutionContext,
+): Int? {
     requireSize(tokens, 4, "advancement <grant|revoke|test> <targets> <mode> ...", location)
     val action = tokens[1].text
-    val targets = resolvePlayers(tokens[2].text, location)
+    val vanilla = profile.id == "26.3" && action in setOf("grant", "revoke")
+    val targets = if (vanilla) resolvePlayers(tokens[2].text, location, context) else resolvePlayers(tokens[2].text, location)
+    if (vanilla && targets.isEmpty()) throw CommandFailure("No advancement target players matched", location)
     val mode = tokens[3].text
     if (action == "test") {
         val id = ResourceLocation.parse(tokens[3].text)
@@ -407,11 +449,15 @@ internal fun DatapackSandbox.executeAdvancement(
                     payload.add("results", results)
                 },
         )
-        return
+        return null
     }
     val ids = advancementTargets(mode, tokens.getOrNull(4)?.text, location)
     val criterion = if (mode == "only") tokens.getOrNull(5)?.text else null
+    if (vanilla && criterion != null && criterion !in datapack.advancement(ids.single()).criteria) {
+        throw CommandFailure("Unknown advancement criterion '$criterion'", location)
+    }
     val updates = mutableListOf<Pair<String, AdvancementUpdate>>()
+    var changedAdvancements = 0
     targets.forEach { player ->
         ids.forEach { advancement ->
             val changed =
@@ -420,6 +466,7 @@ internal fun DatapackSandbox.executeAdvancement(
                     "revoke" -> advancements.revoke(player, advancement, criterion)
                     else -> unsupportedFeature("Unsupported advancement action '$action'", profile.id, location)
                 }
+            if (changed.isNotEmpty()) changedAdvancements++
             changed.forEach { updates += player.name to it }
         }
     }
@@ -453,6 +500,9 @@ internal fun DatapackSandbox.executeAdvancement(
                 )
             },
     )
+    if (!vanilla) return null
+    if (changedAdvancements == 0) throw CommandFailure("No advancement progress changed", location)
+    return changedAdvancements
 }
 
 internal fun DatapackSandbox.advancementTargets(
@@ -531,6 +581,7 @@ internal fun DatapackSandbox.executeTeam(
     command: String,
     tokens: List<CommandToken>,
     location: SourceLocation?,
+    context: ExecutionContext,
 ) {
     requireSize(tokens, 2, "team <add|remove|list|join|leave|empty|modify> ...", location)
 
@@ -619,10 +670,21 @@ internal fun DatapackSandbox.executeTeam(
             )
         }
         "join" -> {
-            requireSize(tokens, 4, "team join <team> <members...>", location)
-            val team = world.teams.getOrPut(tokens[2].text) { SandboxTeam(tokens[2].text) }
+            requireSize(tokens, 3, "team join <team> <members...>", location)
+            val team =
+                world.teams[tokens[2].text] ?: throw CommandFailure("Unknown team", location)
             val before = team.toJson()
-            val members = tokens.drop(3).map { it.text }
+            val members =
+                if (tokens.size == 3) {
+                    listOf(
+                        context.entity?.scoreHolder ?: throw CommandFailure("team join requires an executor", location),
+                    )
+                } else {
+                    tokens.drop(3).flatMap { scoreTargets(it.text, context, location) }.distinct()
+                }
+            world.teams.values
+                .filter { it !== team }
+                .forEach { it.members.removeAll(members.toSet()) }
             val added = members.count { it !in team.members }
             team.members += members
             recordTeamOutput("team join", "join", team.name, added.toString(), team, before) {
@@ -633,7 +695,7 @@ internal fun DatapackSandbox.executeTeam(
         "leave" -> {
             requireSize(tokens, 3, "team leave <members...>", location)
             val beforeTeams = teamMap(world.teams.values)
-            val members = tokens.drop(2).map { it.text }
+            val members = tokens.drop(2).flatMap { scoreTargets(it.text, context, location) }.distinct()
             var removed = 0
             members.forEach { member ->
                 world.teams.values.forEach { team ->

@@ -124,6 +124,7 @@ class CommandItemAndLootTest {
         sandbox.executeCommand("""summon minecraft:zombie 3 64 0 {Tags:["named"],CustomName:'{"text":"Named Zombie"}'}""")
         sandbox.executeCommand("item replace entity @e[type=minecraft:zombie,limit=1] weapon.mainhand with minecraft:stick")
         sandbox.executeCommand("loot give Steve kill @e[type=minecraft:zombie,limit=1]")
+        sandbox.executeCommand("execute in minecraft:the_nether run setblock 0 64 0 minecraft:stone")
         sandbox.executeCommand("execute in minecraft:the_nether run loot spawn 1 64 1 mine 0 64 0")
         sandbox.executeCommand("loot give Steve entity demo:entity_context @e[type=minecraft:zombie,limit=1]")
         sandbox.executeCommand("loot give Steve entity demo:copy_name @e[tag=named,limit=1]")

@@ -1,6 +1,7 @@
 package moe.afox.dpsandbox.core.command
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import moe.afox.dpsandbox.core.CommandFailure
 import moe.afox.dpsandbox.core.CommandToken
 import moe.afox.dpsandbox.core.CommandTokenizer
 import moe.afox.dpsandbox.core.DatapackSandbox
@@ -202,7 +203,7 @@ internal fun DatapackSandbox.executeKill(
             },
     )
     val selectedUuids = selected.map { it.uuid }.toSet()
-    world.entities.removeIf { it.uuid in selectedUuids }
+    world.discardEntities { it.uuid in selectedUuids }
 }
 
 internal fun DatapackSandbox.executeTeleport(
@@ -220,16 +221,7 @@ internal fun DatapackSandbox.executeTeleport(
                         "${tokens[0].text} <location> requires an execution entity",
                         location,
                     )
-            val position =
-                parsePosition(
-                    tokens,
-                    1,
-                    entity.position,
-                    location,
-                    context.yaw,
-                    context.pitch,
-                    anchoredPosition(entity.position, entity, context.anchor),
-                )
+            val position = parsePosition(tokens, 1, context, location)
             val rotation = parseOptionalTeleportRotation(tokens, 4, position, context, location)
             val moved = moveEntities(listOf(entity), position, rotation, context.dimension)
             recordTeleportOutput(tokens[0].text, moved)
@@ -241,15 +233,19 @@ internal fun DatapackSandbox.executeTeleport(
             val moved = moveEntities(targets, position, rotation, context.dimension)
             recordTeleportOutput(tokens[0].text, moved)
         }
-        tokens.size >= 3 -> {
-            val targets = EntitySelectors.select(world, tokens[1].text, context, location)
-            val destination =
-                EntitySelectors.select(world, tokens[2].text, context, location).firstOrNull()
-                    ?: throw SandboxException(
-                        DiagnosticCode.COMMAND_ERROR,
-                        "Teleport destination '${tokens[2].text}' did not match an entity",
-                        location,
+        tokens.size in 2..3 -> {
+            val targets =
+                if (tokens.size == 2) {
+                    listOf(
+                        context.entity ?: throw CommandFailure("tp requires an execution entity", location),
                     )
+                } else {
+                    EntitySelectors.select(world, tokens[1].text, context, location)
+                }
+            if (profile.id == "26.3") EntitySelectors.requireSingleSelector(tokens.last().text, location)
+            val destination =
+                EntitySelectors.select(world, tokens.last().text, context, location).singleOrNull()
+                    ?: throw CommandFailure("Teleport destination must select exactly one entity", location)
             val moved =
                 moveEntities(
                     targets,

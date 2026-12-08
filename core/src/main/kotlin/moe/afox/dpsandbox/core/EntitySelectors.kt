@@ -42,6 +42,13 @@ private data class SelectorAdvancementExpectation(
 object EntitySelectors {
     fun isSelector(value: String): Boolean = value.startsWith("@")
 
+    internal fun requireSingleSelector(token: String, location: SourceLocation?) {
+        if (!isSelector(token)) return
+        val selector = token.substringBefore('[')
+        val limit = parseOptions(token, location).limit ?: if (selector in setOf("@s", "@r", "@n", "@p")) 1 else Int.MAX_VALUE
+        if (limit != 1) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Expected a single entity selector, got '$token'", location)
+    }
+
     fun select(
         world: SandboxWorld,
         token: String,
@@ -112,9 +119,10 @@ object EntitySelectors {
                 }
         }
         options.nbt.forEach { (expected, positive) ->
+            val profile = context.predicateEngine?.profile ?: VersionProfiles.default
             result =
                 result.filter { entity ->
-                    matchesNbt(entity.fullNbt(context.predicateEngine?.profile ?: VersionProfiles.default, location), expected) == positive
+                    matchesNbt(NbtSchemas.liveEntityNbt(entity, world, profile, location), expected) == positive
                 }
         }
         options.predicates.forEach { (predicate, positive) ->

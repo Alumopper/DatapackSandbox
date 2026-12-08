@@ -133,6 +133,8 @@ data class SpawnPoint(
     var angle: Double? = null,
     var forced: Boolean = false,
 ) {
+    var pitch: Double? = null
+
     /**
      * Serializes this spawn point into snapshot JSON.
      */
@@ -143,6 +145,7 @@ data class SpawnPoint(
             json.addProperty("z", position.z)
             json.addProperty("dimension", dimension.toString())
             angle?.let { json.addProperty("angle", it) }
+            pitch?.let { json.addProperty("pitch", it) }
             json.addProperty("forced", forced)
         }
 }
@@ -284,13 +287,16 @@ open class SandboxEntity(
     var yaw: Double = 0.0,
     var pitch: Double = 0.0,
     var vehicle: String? = null,
-    val passengers: MutableSet<String> = sortedSetOf(),
+    val passengers: MutableSet<String> = linkedSetOf(),
     var dimension: ResourceLocation = ResourceLocation("minecraft", "overworld"),
 ) {
     open val scoreHolder: String get() = uuid
 
     /** Number of sandbox ticks this entity has existed, used by deterministic special-entity interpolation. */
     internal var ageTicks: Long = 0
+    internal val hiddenEffects = linkedMapOf<ResourceLocation, MutableList<PlayerEffect>>()
+    internal var lastAttacker: String? = null
+    internal var lastAttackTick = Long.MIN_VALUE
     internal var displayRuntime: DisplayRuntimeState? = null
     val attributes: MutableMap<ResourceLocation, Double> = linkedMapOf()
     val attributeModifiers: MutableMap<ResourceLocation, MutableMap<ResourceLocation, AttributeModifier>> = linkedMapOf()
@@ -491,7 +497,10 @@ class SandboxPlayer(
 data class ScheduledFunction(
     val id: ResourceLocation,
     val dueTick: Long,
-)
+) {
+    internal var isTag = false
+    internal val target get() = (if (isTag) "#" else "") + id
+}
 
 /**
  * Bossbar state stored by the sandbox.
@@ -883,18 +892,36 @@ data class OutputEvent(
  * entities, players, scores, storage, and output events exist.
  */
 class SandboxWorld {
+    internal fun discardEntities(matches: (SandboxEntity) -> Boolean) {
+        val removed = entities.filter(matches).mapTo(mutableSetOf()) { it.uuid }
+        if (removed.isEmpty()) return
+        entities.removeIf { it.uuid in removed }
+        for (entity in entities) {
+            if (entity.vehicle in removed) entity.vehicle = null
+            entity.passengers.removeAll(removed)
+        }
+    }
+
     /** Per-command tracing policy. Realtime clients can disable tracing while retaining normal world semantics. */
     var commandTraceMode: CommandTraceMode = CommandTraceMode.FULL
 
     var gameTime: Long = 0
         private set
-    var dayTime: Long = 0
-        private set
+    val dayTime: Long get() = clockTicks.floorMod(24000)
     var weather: String = "clear"
     var weatherDuration: Int = 0
     var difficulty: String = "normal"
     var defaultGameMode: String = "survival"
     var seed: Long = 0
+    internal var sequenceSalt = 0L
+    internal var sequenceIncludesWorld = true
+    internal var sequenceIncludesId = true
+    internal val clocks = linkedMapOf(OVERWORLD to WorldClock())
+    internal val clockTicks: Long get() = clocks.getValue(OVERWORLD).ticks
+    internal val soundRequests = linkedMapOf<String, MutableSet<Pair<String, ResourceLocation>>>()
+    internal val stopwatches = linkedMapOf<ResourceLocation, Long>()
+    internal var monotonicNanos: () -> Long = System::nanoTime
+    internal val postEffects = linkedMapOf<String, MutableSet<ResourceLocation>>()
     internal var selectorDraw: Long = 0
     var worldSpawn: SpawnPoint = SpawnPoint()
     var tickRate: Double = 20.0
@@ -903,11 +930,18 @@ class SandboxWorld {
     val objectives: MutableMap<String, String> = linkedMapOf()
     val scoreboardObjectiveMetadata: MutableMap<String, ScoreboardObjectiveMetadata> = linkedMapOf()
     val scoreboardDisplays: MutableMap<String, String> = linkedMapOf()
+    internal val scoreDisplayDetails = linkedMapOf<ScoreKey, JsonObject>()
+    internal val objectiveNumberFormats = linkedMapOf<String, JsonObject>()
     val scores: MutableMap<ScoreKey, Int> = linkedMapOf()
     val storages: MutableMap<ResourceLocation, JsonObject> = linkedMapOf()
     val entities: MutableList<SandboxEntity> = mutableListOf()
     val players: MutableMap<String, SandboxPlayer> = linkedMapOf()
-    val blocks: MutableMap<BlockPos, SandboxBlock> = linkedMapOf()
+    internal val terrains = linkedMapOf<ResourceLocation, DimensionTerrain>()
+
+    internal fun terrain(dimension: ResourceLocation? = null): DimensionTerrain =
+        terrains.getOrPut(dimension ?: OVERWORLD) { DimensionTerrain() }
+
+    val blocks: MutableMap<BlockPos, SandboxBlock> get() = terrain().blocks
     val scheduledFunctions: MutableList<ScheduledFunction> = mutableListOf()
     val outputs: MutableList<OutputEvent> = mutableListOf()
 
@@ -920,8 +954,8 @@ class SandboxWorld {
     val gamerules: MutableMap<String, String> = linkedMapOf()
     val teams: MutableMap<String, SandboxTeam> = linkedMapOf()
     val randomSequences: MutableMap<String, Long> = linkedMapOf()
-    val forcedChunks: MutableSet<ChunkPos> = sortedSetOf()
-    val biomes: MutableMap<BlockPos, ResourceLocation> = linkedMapOf()
+    val forcedChunks: MutableSet<ChunkPos> get() = terrain().forcedChunks
+    val biomes: MutableMap<BlockPos, ResourceLocation> get() = terrain().biomes
     val worldBorder: SandboxWorldBorder = SandboxWorldBorder()
     var currentCommandSource: CommandSource? = null
 
@@ -930,9 +964,12 @@ class SandboxWorld {
      */
     fun advanceTick() {
         gameTime += 1
-        dayTime = (dayTime + 1).floorMod(24000)
+        if (gamerules["advance_time"] != "false") clocks.values.forEach { it.advance() }
         if (weatherDuration > 0) weatherDuration -= 1
-        entities.forEach { entity -> entity.ageTicks += 1 }
+        entities.forEach { entity ->
+            entity.ageTicks += 1
+            entity.tickEffects()
+        }
     }
 
     internal fun takeScheduledFunctionsDueBy(tick: Long): List<ScheduledFunction> {
@@ -958,14 +995,14 @@ class SandboxWorld {
      * Sets daytime modulo 24000.
      */
     fun setDayTime(value: Long) {
-        dayTime = value.floorMod(24000)
+        clocks.getValue(OVERWORLD).ticks = value
     }
 
     /**
      * Adds [delta] to daytime modulo 24000.
      */
     fun addDayTime(delta: Long) {
-        dayTime = (dayTime + delta).floorMod(24000)
+        setDayTime(clockTicks + delta)
     }
 
     /**
@@ -985,6 +1022,8 @@ class SandboxWorld {
     fun removeObjective(name: String) {
         objectives.remove(name)
         scoreboardObjectiveMetadata.remove(name)
+        objectiveNumberFormats.remove(name)
+        scoreDisplayDetails.keys.removeIf { it.objective == name }
         scoreboardDisplays.keys.filter { scoreboardDisplays[it] == name }.forEach { scoreboardDisplays.remove(it) }
         scores.keys.filter { it.objective == name }.forEach { scores.remove(it) }
     }
@@ -1051,7 +1090,7 @@ class SandboxWorld {
     /**
      * Returns the block at [pos], or null for void/air.
      */
-    fun block(pos: BlockPos): SandboxBlock? = blocks[pos]
+    fun block(pos: BlockPos): SandboxBlock? = terrain().block(pos)
 
     /**
      * Returns the block at [pos] or throws when no explicit block exists.
@@ -1068,11 +1107,7 @@ class SandboxWorld {
         pos: BlockPos,
         block: SandboxBlock?,
     ) {
-        if (block == null || block.id == ResourceLocation("minecraft", "air")) {
-            blocks.remove(pos)
-        } else {
-            blocks[pos] = block
-        }
+        terrain().setBlock(pos, block)
     }
 
     /**
@@ -1162,7 +1197,11 @@ class SandboxWorld {
 
         val objectiveDetailsJson = JsonArray()
         objectives.toSortedMap().forEach { (name, criteria) ->
-            objectiveDetailsJson.add((scoreboardObjectiveMetadata[name] ?: ScoreboardObjectiveMetadata()).toJson(name, criteria))
+            objectiveDetailsJson.add(
+                (scoreboardObjectiveMetadata[name] ?: ScoreboardObjectiveMetadata()).toJson(name, criteria).also { detail ->
+                    objectiveNumberFormats[name]?.let { detail.add("numberFormat", it.deepCopy()) }
+                },
+            )
         }
         root.add("objectiveDetails", objectiveDetailsJson)
 
@@ -1186,6 +1225,21 @@ class SandboxWorld {
             objectiveJson.addProperty(key.target, value)
         }
         root.add("scores", scoresJson)
+        if (scoreDisplayDetails.isNotEmpty()) {
+            root.add(
+                "scoreDisplayDetails",
+                JsonArray().also { entries ->
+                    scoreDisplayDetails.toSortedMap().forEach { (key, value) ->
+                        entries.add(
+                            value.deepCopy().also {
+                                it.addProperty("target", key.target)
+                                it.addProperty("objective", key.objective)
+                            },
+                        )
+                    }
+                },
+            )
+        }
 
         val storageJson = JsonObject()
         storages.toSortedMap().forEach { (id, value) ->
@@ -1200,7 +1254,11 @@ class SandboxWorld {
         root.add("entities", entitiesJson)
 
         val blocksJson = JsonArray()
-        blocks.toSortedMap().forEach { (pos, block) -> blocksJson.add(block.toJson(pos)) }
+        terrains.toSortedMap().forEach { (dimension, terrain) ->
+            terrain.blocks.toSortedMap().forEach { (pos, block) ->
+                blocksJson.add(block.toJson(pos).also { if (dimension != OVERWORLD) it.addProperty("dimension", dimension.toString()) })
+            }
+        }
         root.add("blocks", blocksJson)
 
         val playersJson = JsonObject()
@@ -1212,7 +1270,7 @@ class SandboxWorld {
         val scheduledJson = JsonArray()
         scheduledFunctions.sortedWith(compareBy<ScheduledFunction> { it.dueTick }.thenBy { it.id.toString() }).forEach {
             val entry = JsonObject()
-            entry.addProperty("function", it.id.toString())
+            entry.addProperty("function", it.target)
             entry.addProperty("dueTick", it.dueTick)
             scheduledJson.add(entry)
         }
@@ -1233,28 +1291,73 @@ class SandboxWorld {
         val teamJson = JsonObject()
         teams.toSortedMap().forEach { (name, team) -> teamJson.add(name, team.toJson()) }
         root.add("teams", teamJson)
-
-        val forcedChunkJson = JsonArray()
-        forcedChunks.sorted().forEach { chunk ->
-            forcedChunkJson.add(
-                JsonObject().also {
-                    it.addProperty("x", chunk.x)
-                    it.addProperty("z", chunk.z)
+        if (soundRequests.isNotEmpty()) {
+            root.add(
+                "soundRequests",
+                JsonObject().also { json ->
+                    soundRequests.toSortedMap().forEach { (player, requests) ->
+                        json.add(
+                            player,
+                            JsonArray().also { arr ->
+                                for ((source, sound) in requests) {
+                                    arr.add(
+                                        JsonObject().also {
+                                            it.addProperty("source", source)
+                                            it.addProperty("sound", sound.toString())
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                    }
                 },
             )
+        }
+        if (postEffects.isNotEmpty()) {
+            root.add(
+                "postEffects",
+                JsonObject().also { json ->
+                    postEffects.toSortedMap().forEach { (name, effects) ->
+                        json.add(name, JsonArray().also { a -> effects.forEach { a.add(it.toString()) } })
+                    }
+                },
+            )
+        }
+        if (stopwatches.isNotEmpty()) root.add("stopwatches", JsonArray().also { a -> stopwatches.keys.sorted().forEach { a.add(it.toString()) } })
+        root.add(
+            "clocks",
+            JsonObject().also { json ->
+                clocks.toSortedMap().forEach { (id, clock) -> json.add(id.toString(), clock.toJson()) }
+            },
+        )
+
+        val forcedChunkJson = JsonArray()
+        terrains.toSortedMap().forEach { (dimension, terrain) ->
+            terrain.forcedChunks.sorted().forEach { chunk ->
+                forcedChunkJson.add(
+                    JsonObject().also {
+                        if (dimension != OVERWORLD) it.addProperty("dimension", dimension.toString())
+                        it.addProperty("x", chunk.x)
+                        it.addProperty("z", chunk.z)
+                    },
+                )
+            }
         }
         root.add("forcedChunks", forcedChunkJson)
 
         val biomeJson = JsonArray()
-        biomes.toSortedMap().forEach { (pos, biome) ->
-            biomeJson.add(
-                JsonObject().also {
-                    it.addProperty("x", pos.x)
-                    it.addProperty("y", pos.y)
-                    it.addProperty("z", pos.z)
-                    it.addProperty("biome", biome.toString())
-                },
-            )
+        terrains.toSortedMap().forEach { (dimension, terrain) ->
+            terrain.biomes.toSortedMap().forEach { (pos, biome) ->
+                biomeJson.add(
+                    JsonObject().also {
+                        it.addProperty("x", pos.x)
+                        it.addProperty("y", pos.y)
+                        it.addProperty("z", pos.z)
+                        if (dimension != OVERWORLD) it.addProperty("dimension", dimension.toString())
+                        it.addProperty("biome", biome.toString())
+                    },
+                )
+            }
         }
         root.add("biomes", biomeJson)
         root.add("worldBorder", worldBorder.toJson())

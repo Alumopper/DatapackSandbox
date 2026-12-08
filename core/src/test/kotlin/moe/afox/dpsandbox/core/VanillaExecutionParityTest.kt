@@ -38,6 +38,26 @@ class VanillaExecutionParityTest {
     }
 
     @Test
+    fun `empty function conditions suppress both branches and preserve store scores`() {
+        val pack = writeExecuteFunctionPack(Files.createTempDirectory("dps-empty-function-tag"))
+        Files.writeString(pack.resolve("data/demo/tags/function/empty.json"), """{"values":[]}""")
+        val sandbox = createSandbox("26.3", listOf(pack))
+        sandbox.executeCommand("scoreboard objectives add checks dummy")
+        for (sense in listOf("if", "unless")) {
+            sandbox.executeCommand("scoreboard players set #store checks 7")
+            sandbox.executeCommand(
+                "execute store result score #store checks $sense function #demo:empty " +
+                    "run scoreboard players set #child checks 1",
+            )
+            assertEquals(7, sandbox.world.getScore("#store", "checks"), sense)
+            assertFalse(ScoreKey("#child", "checks") in sandbox.world.scores, sense)
+        }
+        sandbox.executeCommand("execute if function #demo:group run scoreboard players set #child checks 1")
+        assertEquals(1, sandbox.world.getScore("#child", "checks"))
+        assertEquals(1, sandbox.world.getScore("#condition", "checks"))
+    }
+
+    @Test
     fun `void functions do not write store result or success`() {
         val sandbox = sandbox("demo:void" to "data get storage demo:state value")
         sandbox.executeCommand("data modify storage demo:state value set value 42")

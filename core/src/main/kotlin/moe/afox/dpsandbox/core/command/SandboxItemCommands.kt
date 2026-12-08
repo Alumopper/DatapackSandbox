@@ -4,6 +4,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import moe.afox.dpsandbox.core.AdvancementRuntime
 import moe.afox.dpsandbox.core.BlockPos
+import moe.afox.dpsandbox.core.CommandFailure
 import moe.afox.dpsandbox.core.CommandToken
 import moe.afox.dpsandbox.core.Datapack
 import moe.afox.dpsandbox.core.DatapackSandbox
@@ -62,8 +63,16 @@ internal class SandboxItemCommands(
 
     private fun inventorySlot(raw: String): Int = sandbox.inventorySlot(raw)
 
-    private fun replaceBlockItem(pos: BlockPos, slot: Int, item: ItemStack?, location: SourceLocation?) =
-        sandbox.replaceBlockItem(pos, slot, item, location)
+    fun blockSlotCapacity(id: ResourceLocation): Int =
+        when (id.path) {
+            "chest", "trapped_chest", "barrel", "shulker_box" -> 27
+            "dispenser", "dropper", "crafter" -> 9
+            "hopper", "brewing_stand" -> 5
+            "furnace", "blast_furnace", "smoker" -> 3
+            "chiseled_bookshelf" -> 6
+            "jukebox", "lectern", "decorated_pot" -> 1
+            else -> if (id.path.endsWith("_shulker_box")) 27 else 0
+        }
 
     private fun currentWeatherState(): WeatherState = sandbox.currentWeatherState()
 
@@ -74,65 +83,193 @@ internal class SandboxItemCommands(
         location: SourceLocation?,
         context: ExecutionContext,
     ) {
-        requireSize(tokens, 2, "item <replace|modify> ...", location)
-        when (tokens[1].text) {
-            "replace" -> executeItemReplace(tokens, location, context)
-            "modify" -> executeItemModify(tokens, location, context)
-            else -> unsupportedFeature("Unsupported item action '${tokens[1].text}'", profile.id, location)
+        requireSize(tokens, 3, "item <replace|fill|override|modify> <block|entity> ...", location)
+        val action = tokens[1].text
+        if (action !in setOf("replace", "modify") && (profile.id != "26.3" || action !in setOf("fill", "override"))) {
+            unsupportedFeature("Unsupported item action '$action'", profile.id, location)
+        }
+        val target = slotSelection(tokens, 2, context, location)
+        val next = target.next
+        requireIndex(tokens, next, "item $action source or modifier", location)
+        if (action == "modify") {
+            if (tokens.size != next + 1) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Unexpected item modify arguments", location)
+            val raw = tokens[next].text
+            val modifier = modifierRoot(raw, location)
+            val modified =
+                target.groups.flatten().mapNotNull { slot ->
+                    val item = slot.access.get()?.takeIf { it.count > 0 } ?: return@mapNotNull null
+                    val updated = applyItemModifier(item, modifier, slot.context, location)
+                    slot.access.set(updated)
+                    slot.player?.let { advancements.handle(PlayerEvent(it.name, "inventory_changed", item = updated)) }
+                    slot.name to updated.copyStack()
+                }
+            recordItemModifyOutput(tokens[2].text, tokens[next - 1].text, raw, modified)
+            return
+        }
+        val items =
+            when (tokens[next].text) {
+                "with" -> {
+                    requireIndex(tokens, next + 1, "with <item> [count]", location)
+                    if (tokens.size > next + 3) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Unexpected item count arguments", location)
+                    val count = tokens.getOrNull(next + 2)?.let { parseInt(it.text, "item count", location) } ?: 1
+                    if (count <= 0) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Item count must be positive", location)
+                    listOf(parseItemStackArgument(tokens[next + 1].text, count, location))
+                }
+                "from" -> {
+                    val source = slotSelection(tokens, next + 1, context, location)
+                    if (tokens.size > source.next + 1) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Unexpected item source arguments", location)
+                    val modifier = tokens.getOrNull(source.next)?.let { modifierRoot(it.text, location) }
+                    source.groups.flatten().map { slot ->
+                        slot.access.get()?.let { if (modifier == null) it.copyStack() else applyItemModifier(it, modifier, slot.context, location) }
+                    }
+                }
+                else -> throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Expected with or from", location)
+            }
+        val written = mutableListOf<String>()
+        for (group in target.groups) {
+            for ((index, slot) in group.withIndex()) {
+                if (index >= items.size && (action == "replace" || (action == "fill" && items.isEmpty()))) break
+                val item = if (action == "fill") items[index % items.size] else items.getOrNull(index)
+                slot.access.set(item)
+                written += slot.name
+            }
+        }
+        if (written.isEmpty()) throw CommandFailure("No writable destination slots", location)
+        recordItemReplaceOutput(action, tokens[2].text, written, tokens[next - 1].text, items.firstOrNull())
+    }
+
+    private fun modifierRoot(raw: String, location: SourceLocation?): JsonElement =
+        if (raw.startsWith("{") || raw.startsWith("[")) JsonValues.parse(raw, location) else datapack.itemModifier(ResourceLocation.parse(raw)).root
+
+    private data class Slot(
+        val name: String,
+        val access: EntityItemAccess,
+        val player: SandboxPlayer?,
+        val context: (ItemStack) -> PredicateContext,
+    )
+
+    private data class Selection(
+        val groups: List<List<Slot>>,
+        val next: Int,
+    )
+
+    private fun slotSelection(tokens: List<CommandToken>, start: Int, context: ExecutionContext, location: SourceLocation?): Selection {
+        requireIndex(tokens, start, "block or entity slots", location)
+        return when (tokens[start].text) {
+            "block" -> {
+                requireIndex(tokens, start + 4, "block <pos> <slots>", location)
+                val pos = parseBlockPos(tokens, start + 1, context, location)
+                val block = world.terrain(context.dimension).requireBlock(pos)
+                val capacity = blockSlotCapacity(block.id)
+                val slots =
+                    slotNames(tokens[start + 4].text, capacity, location).mapNotNull { name ->
+                        val index = inventorySlot(name)
+                        if (index !in 0 until capacity) return@mapNotNull null
+                        val access =
+                            EntityItemAccess({ blockItem(pos, index, location, context.dimension) }, {
+                                sandbox.replaceBlockItem(pos, index, it, location, context.dimension)
+                            })
+                        Slot(pos.toString(), access, null) { itemModifierPredicateContext(pos, it, context.dimension) }
+                    }
+                Selection(listOf(slots), start + 5)
+            }
+            "entity" -> {
+                requireIndex(tokens, start + 2, "entity <target> <slots>", location)
+                val entities = EntitySelectors.select(world, tokens[start + 1].text, context, location)
+                val groups =
+                    entities.map { entity ->
+                        val capacity =
+                            when {
+                                entity is SandboxPlayer -> 36
+                                SpecialEntitySupport.isItemDisplay(entity.type) -> 1
+                                else -> 0
+                            }
+                        slotNames(tokens[start + 2].text, capacity, location).mapNotNull { name ->
+                            if (name.startsWith("container.") && (inventorySlot(name) !in 0 until capacity)) return@mapNotNull null
+                            if (entity !is SandboxPlayer && capacity == 0 && EquipmentSlots.canonical(name) == null) {
+                                inventorySlot(name)
+                                return@mapNotNull null
+                            }
+                            Slot(entity.scoreHolder, entityItemAccess(entity, name, location), entity as? SandboxPlayer) { itemModifierPredicateContext(entity, it) }
+                        }
+                    }
+                Selection(groups, start + 3)
+            }
+            else -> throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Expected block or entity slots", location)
         }
     }
 
-    private fun executeItemModify(
-        tokens: List<CommandToken>,
-        location: SourceLocation?,
-        context: ExecutionContext,
-    ) {
-        requireSize(tokens, 3, "item modify <entity|block> ...", location)
-        when (tokens[2].text) {
-            "entity" -> {
-                requireSize(tokens, 6, "item modify entity <targets> <slot> <modifier>", location)
-                val modifierId = ResourceLocation.parse(tokens[5].text)
-                val modifier = datapack.itemModifier(modifierId)
-                val modified = mutableListOf<Pair<String, ItemStack>>()
-                EntitySelectors.select(world, tokens[3].text, context, location).forEach { entity ->
-                    val access = entityItemAccess(entity, tokens[4].text, location)
-                    val item = access.get() ?: return@forEach
-                    if (item.id == ResourceLocation("minecraft", "air") || item.count <= 0) return@forEach
-                    val updated = applyItemModifier(item, modifier.root, { stack -> itemModifierPredicateContext(entity, stack) }, location)
-                    access.set(updated)
-                    modified += entity.scoreHolder to updated.copyStack()
-                    if (entity is SandboxPlayer) {
-                        advancements.handle(PlayerEvent(entity.name, "inventory_changed", item = updated))
+    private fun slotNames(raw: String, capacity: Int, location: SourceLocation?): List<String> {
+        if (raw.startsWith("{") || raw.startsWith("[") || ':' in raw || raw.startsWith('#')) {
+            val source = if (raw.startsWith('{') || raw.startsWith('[')) JsonValues.parse(raw, location) else com.google.gson.JsonPrimitive(raw)
+            return expandSlotSource(source, capacity, location, emptySet())
+        }
+        if (!raw.endsWith(".*")) return listOf(raw)
+        return when (val kind = raw.removeSuffix(".*")) {
+            "container", "hotbar", "inventory", "enderchest" -> {
+                val size =
+                    when (kind) {
+                        "container" -> capacity
+                        "hotbar" -> 9
+                        else -> 27
                     }
-                }
-                recordItemModifyOutput("entity", tokens[4].text, modifierId, modified)
+                (0 until size).map { "$kind.$it" }
             }
-            "block" -> {
-                requireSize(tokens, 8, "item modify block <pos> <slot> <modifier>", location)
-                val pos = parseBlockPos(tokens, 3, context, location)
-                val slot = inventorySlot(tokens[6].text)
-                val modifierId = ResourceLocation.parse(tokens[7].text)
-                val modifier = datapack.itemModifier(modifierId)
-                val item = blockItem(pos, slot, location)
-                val modified =
-                    if (item != null && item.id != ResourceLocation("minecraft", "air") && item.count > 0) {
-                        val updated =
-                            applyItemModifier(item, modifier.root, { stack -> itemModifierPredicateContext(pos, stack) }, location)
-                        replaceBlockItem(pos, slot, updated, location)
-                        listOf(pos.toString() to updated.copyStack())
-                    } else {
-                        emptyList()
-                    }
-                recordItemModifyOutput("block", tokens[6].text, modifierId, modified)
+            "armor", "weapon" -> EquipmentSlots.all.filter { it.startsWith("$kind.") }
+            else -> throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Unknown slot range '$raw'", location)
+        }
+    }
+
+    private fun expandSlotSource(source: JsonElement, capacity: Int, location: SourceLocation?, seen: Set<ResourceLocation>): List<String> {
+        if (source.isJsonArray) return source.asJsonArray.flatMap { expandSlotSource(it, capacity, location, seen) }
+        if (source.isJsonPrimitive) {
+            val raw = source.asString
+            val id = ResourceLocation.parse(raw.removePrefix("#"))
+            if (id in seen) throw SandboxException(DiagnosticCode.COMMAND_ERROR, "Recursive slot source '$id'", location)
+            if (raw.startsWith('#')) {
+                val tag =
+                    datapack.tags[
+                        moe.afox.dpsandbox.core
+                            .TagKey("slot_source", id),
+                    ]
+                        ?: throw SandboxException(DiagnosticCode.RESOURCE_NOT_FOUND, "Unknown slot source tag '$id'", location)
+                return tag.values.flatMap { expandSlotSource(com.google.gson.JsonPrimitive(it.id), capacity, location, seen + id) }
             }
-            else -> unsupportedFeature("Unsupported item modify target '${tokens[2].text}'", profile.id, location)
+            val root =
+                datapack.rawResources["slot_source"]?.get(id)?.root
+                    ?: throw SandboxException(DiagnosticCode.RESOURCE_NOT_FOUND, "Unknown slot source '$id'", location)
+            return expandSlotSource(root, capacity, location, seen + id)
+        }
+        val root = source.asJsonObject
+        return when (val type = root.get("type")?.asString?.removePrefix("minecraft:")) {
+            "group" -> expandSlotSource(root.get("terms") ?: throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Missing group terms", location), capacity, location, seen)
+            "slot_range" -> {
+                if (root.get("source")?.asString?.let { it != "container" } == true) unsupportedFeature("Unsupported slot_range source", profile.id, location)
+                val range = root.get("slots")?.asString ?: throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Missing slot range", location)
+                if (':' in range || range.startsWith('#') || range.startsWith('{') || range.startsWith('[')) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid slot range", location)
+                slotNames(range, capacity, location)
+            }
+            else -> unsupportedFeature("Unsupported slot source '$type'", profile.id, location)
+        }
+    }
+
+    fun countSlots(tokens: List<CommandToken>, index: Int, context: ExecutionContext, location: SourceLocation?): Int {
+        val selection = slotSelection(tokens, index + 1, context, location)
+        val slots = selection.groups.flatten()
+        if (tokens[index].text == "slots") return slots.size
+        val matches = itemFilter(tokens[selection.next].text, location)
+        return slots.sumOf {
+            it.access
+                .get()
+                ?.takeIf(matches)
+                ?.count ?: 0
         }
     }
 
     private fun recordItemModifyOutput(
         targetKind: String,
         slot: String,
-        modifier: ResourceLocation,
+        modifier: String,
         modified: List<Pair<String, ItemStack>>,
     ) {
         world.recordOutput(
@@ -144,7 +281,7 @@ internal class SandboxItemCommands(
                 JsonObject().also { payload ->
                     payload.addProperty("targetKind", targetKind)
                     payload.addProperty("slot", slot)
-                    payload.addProperty("modifier", modifier.toString())
+                    payload.addProperty("modifier", modifier)
                     payload.addProperty("modified", modified.size)
                     payload.add(
                         "items",
@@ -163,60 +300,15 @@ internal class SandboxItemCommands(
         )
     }
 
-    private fun executeItemReplace(
-        tokens: List<CommandToken>,
-        location: SourceLocation?,
-        context: ExecutionContext,
-    ) {
-        requireSize(tokens, 3, "item replace <entity|block> ...", location)
-        when (tokens[2].text) {
-            "entity" -> {
-                requireSize(tokens, 6, "item replace entity <targets> <slot> <with|from> ...", location)
-                val item =
-                    when (tokens[5].text) {
-                        "with" -> {
-                            requireSize(tokens, 7, "item replace entity <targets> <slot> with <item> [count]", location)
-                            val count = tokens.getOrNull(7)?.text?.let { parseInt(it, "item count", location) } ?: 1
-                            parseItemStackArgument(tokens[6].text, count, location)
-                        }
-                        "from" -> readItemSource(tokens, 6, context, location)
-                        else -> unsupportedFeature("Expected 'with' or 'from' in item replace entity", profile.id, location)
-                    }
-                val entities = EntitySelectors.select(world, tokens[3].text, context, location)
-                entities.forEach { entity ->
-                    entityItemAccess(entity, tokens[4].text, location).set(item)
-                }
-                recordItemReplaceOutput("entity", entities.map { it.scoreHolder }, tokens[4].text, item)
-            }
-            "block" -> {
-                requireSize(tokens, 8, "item replace block <pos> <slot> <with|from> ...", location)
-                val pos = parseBlockPos(tokens, 3, context, location)
-                val slot = inventorySlot(tokens[6].text)
-                val item =
-                    when (tokens[7].text) {
-                        "with" -> {
-                            requireSize(tokens, 9, "item replace block <pos> <slot> with <item> [count]", location)
-                            val count = tokens.getOrNull(9)?.text?.let { parseInt(it, "item count", location) } ?: 1
-                            parseItemStackArgument(tokens[8].text, count, location)
-                        }
-                        "from" -> readItemSource(tokens, 8, context, location)
-                        else -> unsupportedFeature("Expected 'with' or 'from' in item replace block", profile.id, location)
-                    }
-                replaceBlockItem(pos, slot, item, location)
-                recordItemReplaceOutput("block", listOf(pos.toString()), tokens[6].text, item)
-            }
-            else -> unsupportedFeature("Unsupported item replace target '${tokens[2].text}'", profile.id, location)
-        }
-    }
-
     private fun recordItemReplaceOutput(
+        action: String,
         targetKind: String,
         targets: List<String>,
         slot: String,
         item: ItemStack?,
     ) {
         world.recordOutput(
-            "item replace",
+            "item $action",
             "data",
             targets = targets,
             text = targets.size.toString(),
@@ -271,7 +363,7 @@ internal class SandboxItemCommands(
         if (isEnderItemSlot(rawSlot)) {
             PlayerItemSlot(
                 PlayerItemContainer.ENDER_ITEMS,
-                rawSlot.substringAfter('.').toIntOrNull()?.coerceAtLeast(0) ?: 0,
+                rawSlot.substringAfter('.').toIntOrNull()?.takeIf { it in 0..26 } ?: throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid slot '$rawSlot'"),
             )
         } else {
             PlayerItemSlot(PlayerItemContainer.INVENTORY, playerInventorySlot(player, rawSlot))
@@ -346,33 +438,6 @@ internal class SandboxItemCommands(
         }
     }
 
-    private fun readItemSource(
-        tokens: List<CommandToken>,
-        index: Int,
-        context: ExecutionContext,
-        location: SourceLocation?,
-    ): ItemStack? {
-        requireIndex(tokens, index, "item source <entity|block>", location)
-        return when (tokens[index].text) {
-            "entity" -> {
-                requireSizeFrom(tokens, index, 3, "item source entity <source> <slot>", location)
-                val source =
-                    EntitySelectors.select(world, tokens[index + 1].text, context, location).firstOrNull()
-                        ?: throw SandboxException(
-                            DiagnosticCode.COMMAND_ERROR,
-                            "Item source entity '${tokens[index + 1].text}' did not match an entity",
-                            location,
-                        )
-                entityItemAccess(source, tokens[index + 2].text, location).get()
-            }
-            "block" -> {
-                requireSizeFrom(tokens, index, 5, "item source block <pos> <slot>", location)
-                blockItem(parseBlockPos(tokens, index + 1, context, location), inventorySlot(tokens[index + 4].text), location)?.copyStack()
-            }
-            else -> unsupportedFeature("Unsupported item source '${tokens[index].text}'", profile.id, location)
-        }
-    }
-
     fun parseItemStackArgument(
         raw: String,
         count: Int,
@@ -443,6 +508,7 @@ internal class SandboxItemCommands(
     private fun splitItemPayload(
         raw: String,
         location: SourceLocation?,
+        separator: Char = ',',
     ): List<String> {
         val parts = mutableListOf<String>()
         var start = 0
@@ -465,7 +531,7 @@ internal class SandboxItemCommands(
                 '}' -> objectDepth--
                 '[' -> arrayDepth++
                 ']' -> arrayDepth--
-                ',' ->
+                separator ->
                     if (objectDepth == 0 && arrayDepth == 0) {
                         parts += raw.substring(start, index)
                         start = index + 1
@@ -549,6 +615,50 @@ internal class SandboxItemCommands(
         throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Malformed item argument '$raw'", location)
     }
 
+    fun itemFilter(raw: String, location: SourceLocation?): (ItemStack) -> Boolean {
+        val id = raw.substringBefore('[')
+        if ('{' in id) {
+            val expected = parseItemStackArgument(raw, 1, location)
+            return { matchesClearItem(it, expected) }
+        }
+        val terms =
+            if ('[' in raw) {
+                if (!raw.endsWith(']')) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid item predicate '$raw'", location)
+                splitItemPayload(raw.substringAfter('[').dropLast(1), location).filter { it.isNotBlank() }.map { clause ->
+                    splitItemPayload(clause, location, '|').map { componentFilter(it.trim(), location) }
+                }
+            } else {
+                emptyList()
+            }
+        val itemId = if (id == "*") null else ResourceLocation.parse(id.removePrefix("#"))
+        return { item ->
+            item.count > 0 &&
+                (itemId == null || if (id.startsWith('#')) sandbox.tagContains("item", itemId, item.id) else item.id == itemId) &&
+                terms.all { alternatives -> alternatives.any { it(item) } }
+        }
+    }
+
+    private fun componentFilter(raw: String, location: SourceLocation?): (ItemStack) -> Boolean {
+        val term = raw.removePrefix("!")
+        val key = canonicalItemComponent(term.takeWhile { it != '=' && it != '~' }.trim())
+        val operator = term.firstOrNull { it == '=' || it == '~' }
+        val expected = operator?.let { JsonValues.parse(term.substringAfter(it), location) }
+        if (operator == '~' && key != "minecraft:custom_data") unsupportedFeature("Unsupported item subpredicate '$key'", profile.id, location)
+        return { stack ->
+            val value = stack.components.get(key) ?: if (key == "minecraft:custom_data" && !stack.nbt.isEmpty) stack.nbt else null
+            val result =
+                when {
+                    value == null -> false
+                    expected == null -> true
+                    operator == '~' ->
+                        moe.afox.dpsandbox.core
+                            .matchesNbt(value, expected)
+                    else -> value == expected
+                }
+            result != raw.startsWith('!')
+        }
+    }
+
     fun matchesClearItem(item: ItemStack, expected: ItemStack): Boolean =
         item.id == expected.id &&
             jsonContainsAll(item.components, expected.components) &&
@@ -580,8 +690,9 @@ internal class SandboxItemCommands(
         pos: BlockPos,
         slot: Int,
         location: SourceLocation?,
+        dimension: ResourceLocation,
     ): ItemStack? {
-        val block = world.requireBlock(pos)
+        val block = world.terrain(dimension).requireBlock(pos)
         val items = block.fullNbt(pos, profile, location).getAsJsonArray("Items") ?: return null
         val itemJson =
             items
@@ -718,14 +829,15 @@ internal class SandboxItemCommands(
     private fun itemModifierPredicateContext(
         pos: BlockPos,
         stack: ItemStack,
+        dimension: ResourceLocation,
     ): PredicateContext =
         PredicateContext(
             world = world,
             origin = Position(pos.x.toDouble(), pos.y.toDouble(), pos.z.toDouble()),
-            dimension = ResourceLocation("minecraft", "overworld"),
+            dimension = dimension,
             tool = stack,
-            block = world.block(pos)?.id,
-            blockState = world.block(pos),
+            block = world.terrain(dimension).block(pos)?.id,
+            blockState = world.terrain(dimension).block(pos),
             weather = currentWeatherState(),
         )
 

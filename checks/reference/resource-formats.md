@@ -145,6 +145,9 @@ smoke tasks.
 | `jukebox_song` | `modeled` | jukebox song JSON metadata exposed by item command outputs |
 | `painting_variant` | `modeled` | entity variant JSON metadata exposed by the summon command |
 | `pig_variant` | `modeled` | entity variant JSON metadata exposed by the summon command |
+| `slot_source` | `modeled` | Resolves slot ranges and groups for item and execute commands. |
+| `timeline` | `modeled` | Defines clock markers, periods and repetitions. |
+| `world_clock` | `modeled` | Defines independent clocks advanced by ticks and controlled by time. |
 | `test_environment` | `observed-noop` | version-checked raw JSON resource indexed for inspection |
 | `test_instance` | `observed-noop` | version-checked raw JSON resource indexed for inspection |
 | `trim_material` | `modeled` | armor trim material JSON metadata exposed by item command outputs |

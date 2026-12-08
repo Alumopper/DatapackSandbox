@@ -1,9 +1,17 @@
 package moe.afox.dpsandbox.core
 
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.util.Locale
 
 internal object FunctionMacroExpander {
     private val argumentPattern = Regex("\\$\\(([^)]+)\\)")
+    private val decimalFormat =
+        ThreadLocal.withInitial {
+            DecimalFormat("#", DecimalFormatSymbols.getInstance(Locale.ROOT)).apply { maximumFractionDigits = 15 }
+        }
 
     /** Resolve all substitutions before executing the first line. */
     fun instantiate(profile: VersionProfile, function: DatapackFunction, arguments: JsonObject?): DatapackFunction {
@@ -39,7 +47,20 @@ internal object FunctionMacroExpander {
                     line.location,
                     profile.id,
                 )
-            if (value.isJsonPrimitive && value.asJsonPrimitive.isString) value.asString else JsonValues.renderCompact(value)
+            stringify(profile, value)
         }
+    }
+
+    private fun stringify(profile: VersionProfile, value: JsonElement): String {
+        if (value.isJsonPrimitive) {
+            val scalar = value.asJsonPrimitive
+            if (scalar.isString) return scalar.asString
+            if (profile.id == "26.3") {
+                if (scalar.isBoolean) return if (scalar.asBoolean) "1" else "0"
+                val number = scalar.asNumber
+                if (number is Float || number is Double) return decimalFormat.get().format(number.toDouble())
+            }
+        }
+        return JsonValues.renderCompact(value)
     }
 }

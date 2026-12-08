@@ -315,7 +315,7 @@ internal class SandboxPlacementCommands(
         }
         when (kind) {
             "feature" -> {
-                placedTargets = placeSandboxFeature(placeId ?: error("missing place id"), position, payload, location)
+                placedTargets = placeSandboxFeature(placeId ?: error("missing place id"), position, context, payload, location)
             }
             "jigsaw" -> {
                 placedTargets =
@@ -390,7 +390,7 @@ internal class SandboxPlacementCommands(
                         location = location,
                         extraProcessors = element.processors,
                     )
-                element.feature != null -> placeSandboxFeature(element.feature, position, payload, location)
+                element.feature != null -> placeSandboxFeature(element.feature, position, context, payload, location)
                 else -> emptyList()
             }
         if (element.structure != null && maxDepth > 1) {
@@ -480,6 +480,7 @@ internal class SandboxPlacementCommands(
                         placeSandboxFeature(
                             selected.element.feature,
                             Position(childOrigin.x.toDouble(), childOrigin.y.toDouble(), childOrigin.z.toDouble()),
+                            context,
                             childPayload,
                             location,
                         )
@@ -701,6 +702,7 @@ internal class SandboxPlacementCommands(
     private fun placeSandboxFeature(
         id: ResourceLocation,
         position: Position,
+        context: ExecutionContext,
         payload: JsonObject,
         location: SourceLocation?,
     ): List<String> {
@@ -731,14 +733,14 @@ internal class SandboxPlacementCommands(
                     origin.y + placement.offset.y,
                     origin.z + placement.offset.z,
                 )
-            val before = world.block(pos)?.copyForClone()
+            val before = world.terrain(context.dimension).block(pos)?.copyForClone()
             val currentId = before?.id ?: ResourceLocation("minecraft", "air")
             if (placement.replaceBlocks != null && currentId !in placement.replaceBlocks) {
                 skippedBlocks++
                 return@forEach
             }
-            world.setBlock(pos, placement.block.toBlock(pos, profile, location))
-            val after = world.block(pos)?.copyForClone()
+            world.terrain(context.dimension).setBlock(pos, placement.block.toBlock(pos, profile, location))
+            val after = world.terrain(context.dimension).block(pos)?.copyForClone()
             if (!sameBlock(before, after)) changedPositions += pos
         }
 
@@ -1786,7 +1788,7 @@ internal class SandboxPlacementCommands(
             val transformedOffset = placement.transform(offset)
             val pos = BlockPos(origin.x + transformedOffset.x, origin.y + transformedOffset.y, origin.z + transformedOffset.z)
             val blockArgument = element.block
-            val before = world.block(pos)?.copyForClone()
+            val before = world.terrain(context.dimension).block(pos)?.copyForClone()
             val processed = applyStructureProcessors(blockArgument, before?.id, processors.processors, location)
             if (processed.processed) processedBlocks++
             val processedArgument = processed.block
@@ -1795,8 +1797,8 @@ internal class SandboxPlacementCommands(
                 return@forEachIndexed
             }
             val placedBlock = processedArgument.toBlock(pos, profile, location)
-            world.setBlock(pos, placedBlock)
-            val after = world.block(pos)?.copyForClone()
+            world.terrain(context.dimension).setBlock(pos, placedBlock)
+            val after = world.terrain(context.dimension).block(pos)?.copyForClone()
             if (!sameBlock(before, after)) changedBlocks += pos
         }
 
@@ -2219,6 +2221,10 @@ internal class SandboxPlacementCommands(
         payload: JsonObject,
         location: SourceLocation?,
     ): SandboxStructurePlacement {
+        if (extras.size > 5 || extras.getOrNull(4)?.let { it != "strict" } == true) {
+            throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid template placement arguments", location)
+        }
+        if (extras.size == 5) payload.addProperty("strict", true)
         val rotation = extras.getOrNull(0) ?: "none"
         val mirror = extras.getOrNull(1) ?: "none"
         val integrity = extras.getOrNull(2)?.let { parseDouble(it, "template integrity", location).coerceIn(0.0, 1.0) } ?: 1.0

@@ -133,6 +133,9 @@ java -jar cli/build/libs/datapack-sandbox-cli.jar resources --json --output buil
 | `jukebox_song` | `modeled` | item 输出会暴露 jukebox song JSON 元数据。 |
 | `painting_variant` | `modeled` | summon 命令会暴露实体 variant JSON 元数据。 |
 | `pig_variant` | `modeled` | summon 命令会暴露实体 variant JSON 元数据。 |
+| `slot_source` | `modeled` | 为 item 和 execute 解析槽位范围和组合。 |
+| `timeline` | `modeled` | 定义时钟标记、周期和重复次数。 |
+| `world_clock` | `modeled` | 定义由游戏刻推进、可用 time 控制的独立时钟。 |
 | `test_environment` | `observed-noop` | 经版本校验的 raw JSON 资源，进入索引供 inspect。 |
 | `test_instance` | `observed-noop` | 经版本校验的 raw JSON 资源，进入索引供 inspect。 |
 | `trim_material` | `modeled` | item 输出会暴露 armor trim material JSON 元数据。 |

@@ -281,12 +281,42 @@ internal object SpecialEntitySupport {
         relation: String,
         world: SandboxWorld,
     ): SandboxEntity? {
-        if (relation == "origin") {
-            if (entity?.type != ResourceLocation("minecraft", "item")) return null
-            val uuid = entity.nbt.get("Thrower")?.let(::uuidFromValue) ?: return null
-            return world.entities.firstOrNull { it.uuid == uuid }
+        if (entity == null) return null
+
+        fun byId(uuid: String?) = world.entities.firstOrNull { it.uuid == uuid }
+
+        fun reference(vararg keys: String): SandboxEntity? =
+            keys.firstNotNullOfOrNull { key ->
+                val raw = entity.nbt.get(key) ?: return@firstNotNullOfOrNull null
+                val value = if (raw.isJsonObject) raw.asJsonObject.get("UUID") ?: raw.asJsonObject.get("uuid") ?: return@firstNotNullOfOrNull null else raw
+                byId(uuidFromValue(value))
+            }
+        val type = entity.type.path
+        when (relation) {
+            "vehicle" -> return byId(entity.vehicle)
+            "owner" -> return if (type in tameableTypes) reference("owner", "Owner") else null
+            "leasher" -> return reference("leash", "Leash")
+            "controller" -> {
+                if (type.endsWith("_boat") || type.endsWith("_raft") || type in setOf("horse", "donkey", "mule", "camel", "strider", "pig")) {
+                    val first = entity.passengers.firstOrNull()?.let(::byId)
+                    val saddled =
+                        entity.equipment.containsKey("saddle") ||
+                            entity.nbt.has("saddle") ||
+                            entity.nbt.has("SaddleItem") ||
+                            entity.nbt.get("Saddle")?.let { it.isJsonPrimitive && it.asBoolean } == true
+                    if ((type.endsWith("_boat") || type.endsWith("_raft") || saddled) && first is SandboxPlayer) return first
+                }
+                return null
+            }
+            "origin" -> return when (type) {
+                "item" -> reference("thrower", "Thrower")
+                in originTypes -> reference("owner", "Owner", "origin")
+                else -> null
+            }
+            "target" -> if (entity.type != interaction) return reference("target", "Target", "angry_at", "AngryAt")
+            "attacker" -> if (entity.type != interaction) return if (entity.lastAttacker != null && world.gameTime - entity.lastAttackTick <= 100) byId(entity.lastAttacker) else null
         }
-        if (entity?.type != interaction) return null
+        if (entity.type != interaction) return null
         val key =
             when (relation) {
                 "attacker" -> "attack"
@@ -299,6 +329,44 @@ internal object SpecialEntitySupport {
     }
 
     fun isInteractionEvent(type: String): Boolean = type in setOf("entity_interacted", "player_interacted_with_entity")
+
+    internal fun relationshipKeys(type: ResourceLocation): Set<String> {
+        if (type.namespace != "minecraft") return emptySet()
+        return when (type.path) {
+            "item" -> setOf("thrower", "Thrower")
+            in tameableTypes, in originTypes -> setOf("owner", "Owner")
+            else -> emptySet()
+        }
+    }
+
+    private val tameableTypes = setOf("cat", "wolf", "parrot", "horse", "donkey", "mule", "camel", "llama", "trader_llama", "skeleton_horse", "zombie_horse", "nautilus", "zombie_nautilus")
+    private val originTypes =
+        setOf(
+            "area_effect_cloud",
+            "tnt",
+            "evoker_fangs",
+            "vex",
+            "arrow",
+            "spectral_arrow",
+            "trident",
+            "firework_rocket",
+            "fireball",
+            "small_fireball",
+            "dragon_fireball",
+            "wither_skull",
+            "shulker_bullet",
+            "egg",
+            "snowball",
+            "ender_pearl",
+            "experience_bottle",
+            "potion",
+            "splash_potion",
+            "lingering_potion",
+            "fishing_bobber",
+            "wind_charge",
+            "breeze_wind_charge",
+            "llama_spit",
+        )
 
     fun isAttackEvent(type: String): Boolean =
         type in setOf("entity_attacked", "player_attacked_entity", "attack_entity", "player_hurt_entity")

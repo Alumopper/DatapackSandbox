@@ -16,6 +16,7 @@ import moe.afox.dpsandbox.core.EntitySelectors
 import moe.afox.dpsandbox.core.ExecutionContext
 import moe.afox.dpsandbox.core.JsonPaths
 import moe.afox.dpsandbox.core.JsonValues
+import moe.afox.dpsandbox.core.NbtSchemas
 import moe.afox.dpsandbox.core.PredicateContext
 import moe.afox.dpsandbox.core.ResourceLocation
 import moe.afox.dpsandbox.core.SandboxBlock
@@ -108,12 +109,19 @@ internal fun DatapackSandbox.executeExecute(
             "on" -> {
                 requireIndex(tokens, index + 1, "execute on <target|attacker|origin>", location)
                 val relation = tokens[index + 1].text
-                if (relation !in setOf("target", "attacker", "origin")) {
+                if (relation !in setOf("target", "attacker", "origin", "passengers", "vehicle", "owner", "controller", "leasher")) {
                     unsupportedFeature("Unsupported execute on relation '$relation'", profile.id, location, command)
                 }
                 contexts =
                     contexts.fork { ctx ->
-                        listOfNotNull(SpecialEntitySupport.relation(ctx.entity, relation, world)?.let { ctx.copy(entity = it) })
+                        if (relation == "passengers") {
+                            val passengers = ctx.entity?.passengers.orEmpty()
+                            passengers.mapNotNull { uuid ->
+                                world.entities.firstOrNull { it.uuid == uuid }?.let { ctx.copy(entity = it) }
+                            }
+                        } else {
+                            listOfNotNull(SpecialEntitySupport.relation(ctx.entity, relation, world)?.let { ctx.copy(entity = it) })
+                        }
                     }
                 index += 2
             }
@@ -126,6 +134,15 @@ internal fun DatapackSandbox.executeExecute(
                             EntitySelectors.select(world, tokens[index + 2].text, ctx, location).map {
                                 ctx.copy(position = it.position)
                             }
+                        }
+                    index += 3
+                } else if (tokens[index + 1].text == "over") {
+                    requireIndex(tokens, index + 2, "execute positioned over <heightmap>", location)
+                    val heightmap = tokens[index + 2].text
+                    contexts =
+                        contexts.move { ctx ->
+                            val y = heightAt(ctx, heightmap, location)
+                            ctx.copy(position = ctx.position.copy(y = y.toDouble()))
                         }
                     index += 3
                 } else {
@@ -244,9 +261,16 @@ internal fun DatapackSandbox.executeExecute(
                 val positive = tokens[index].text == "if"
                 val conditionIndex = index + 1
                 index = nextConditionIndex(tokens, conditionIndex, location)
+                val function = if (tokens[conditionIndex].text == "function") tokens[conditionIndex + 1].text else null
                 contexts =
                     contexts.filter { branch ->
-                        val count = conditionResult(tokens, conditionIndex, location, branch.context)
+                        val count =
+                            if (function == null) {
+                                conditionResult(tokens, conditionIndex, location, branch.context)
+                            } else {
+                                val matches = evaluateFunctionCondition(function, branch.context, location) ?: return@filter false
+                                1.takeIf { matches }
+                            }
                         val passed = (count != null) == positive
                         if (index == tokens.size) {
                             val value = if (passed) count ?: 1 else 0
@@ -280,8 +304,25 @@ private fun DatapackSandbox.conditionResult(
             "block" -> {
                 requireSizeFrom(tokens, index, 5, "execute if|unless block <pos> <block>", location)
                 val pos = parseBlockPos(tokens, index + 1, context, location)
-                matchesBlock(pos, tokens[index + 4].text, location)
+                blockFilter(tokens[index + 4].text, location)(world.terrain(context.dimension).block(pos), pos)
             }
+            "stopwatch" -> {
+                val raw = tokens[index + 2].text
+                val pieces = raw.split("..", limit = 2)
+
+                fun bound(value: String, fallback: Double): Double =
+                    if (value.isEmpty()) {
+                        fallback
+                    } else {
+                        value.toDoubleOrNull()?.takeIf { it.isFinite() }
+                            ?: throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid stopwatch range '$raw'", location)
+                    }
+                val low = bound(pieces.first(), Double.NEGATIVE_INFINITY)
+                val high = bound(pieces.last(), Double.POSITIVE_INFINITY)
+                if (low > high || raw == "..") throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid stopwatch range '$raw'", location)
+                stopwatchSeconds(ResourceLocation.parse(tokens[index + 1].text), location) in low..high
+            }
+            "items", "slots" -> return itemCommands.countSlots(tokens, index, context, location).takeIf { it > 0 }
             "blocks" -> return evaluateBlocksCondition(tokens, index, location, context)
             "predicate" -> {
                 requireIndex(tokens, index + 1, "execute if|unless predicate <id>", location)
@@ -294,10 +335,6 @@ private fun DatapackSandbox.conditionResult(
                     }
                 result
             }
-            "function" -> {
-                requireIndex(tokens, index + 1, "execute if|unless function <id|#tag>", location)
-                evaluateFunctionCondition(tokens[index + 1].text, context, location)
-            }
             "dimension" -> {
                 requireIndex(tokens, index + 1, "execute if|unless dimension <id>", location)
                 context.dimension == ResourceLocation.parse(tokens[index + 1].text)
@@ -305,12 +342,21 @@ private fun DatapackSandbox.conditionResult(
             "biome" -> {
                 requireSizeFrom(tokens, index, 5, "execute if|unless biome <pos> <biome>", location)
                 val pos = parseBlockPos(tokens, index + 1, context, location)
-                world.biomes[pos] == ResourceLocation.parse(tokens[index + 4].text)
+                val biome = world.terrain(context.dimension).biomeAt(pos)
+                val raw = tokens[index + 4].text
+                val id = ResourceLocation.parse(raw.removePrefix("#"))
+                biome != null && if (raw.startsWith('#')) tagContains("worldgen/biome", id, biome) else biome == id
             }
             "loaded" -> {
                 requireSizeFrom(tokens, index, 4, "execute if|unless loaded <pos>", location)
                 val pos = parseBlockPos(tokens, index + 1, context, location)
-                ChunkPos(Math.floorDiv(pos.x, 16), Math.floorDiv(pos.z, 16)) in world.forcedChunks
+                val chunk = ChunkPos(Math.floorDiv(pos.x, 16), Math.floorDiv(pos.z, 16))
+                val terrain = world.terrain(context.dimension)
+                chunk in terrain.forcedChunks ||
+                    chunk in terrain.importedChunks ||
+                    world.players.values.any {
+                        it.dimension == context.dimension && floor(it.position.x / 16).toInt() == chunk.x && floor(it.position.z / 16).toInt() == chunk.z
+                    }
             }
             else -> unsupportedFeature("Unsupported execute condition '${tokens[index].text}'", profile.id, location)
         }
@@ -327,6 +373,15 @@ internal fun DatapackSandbox.nextConditionIndex(
         "entity", "predicate", "function", "dimension" -> {
             requireIndex(tokens, index + 1, "execute if|unless ${tokens[index].text} <argument>", location)
             index + 2
+        }
+        "stopwatch" -> {
+            requireSizeFrom(tokens, index, 3, "execute if stopwatch <id> <range>", location)
+            index + 3
+        }
+        "slots", "items" -> {
+            val size = (if (tokens.getOrNull(index + 1)?.text == "block") 6 else 4) + (if (tokens[index].text == "items") 1 else 0)
+            requireSizeFrom(tokens, index, size, "execute if slots/items <source> <slots> [predicate]", location)
+            index + size
         }
         "score" -> nextScoreConditionIndex(tokens, index)
         "data" -> {
@@ -350,17 +405,19 @@ internal fun DatapackSandbox.nextConditionIndex(
     }
 }
 
-internal fun DatapackSandbox.evaluateFunctionCondition(
+private fun DatapackSandbox.evaluateFunctionCondition(
     raw: String,
     context: ExecutionContext,
     location: SourceLocation?,
-): Boolean {
+): Boolean? {
     val ids =
         if (raw.startsWith("#")) {
             resolveFunctionTag(ResourceLocation.parse(raw.removePrefix("#")), location)
         } else {
             listOf(ResourceLocation.parse(raw))
         }
+    // An empty tag removes the incoming context before either branch can test a return value.
+    if (ids.isEmpty() && profile.id == "26.3") return null
     for (id in ids) {
         val result = runFunction(id, context)
         if (result.returnValue != null) return result.success && result.returnValue != 0
@@ -452,9 +509,9 @@ internal fun DatapackSandbox.evaluateBlocksCondition(
     for ((dx, x) in xs.withIndex()) {
         for ((dy, y) in ys.withIndex()) {
             for ((dz, z) in zs.withIndex()) {
-                val source = world.block(BlockPos(x, y, z))
+                val source = world.terrain(context.dimension).block(BlockPos(x, y, z))
                 if (mode == "masked" && (source == null || source.id == ResourceLocation("minecraft", "air"))) continue
-                val target = world.block(BlockPos(dest.x + dx, dest.y + dy, dest.z + dz))
+                val target = world.terrain(context.dimension).block(BlockPos(dest.x + dx, dest.y + dy, dest.z + dz))
                 if (!sameBlock(source, target)) return null
                 compared++
             }
@@ -577,18 +634,37 @@ internal fun DatapackSandbox.executeDataModify(
     requireIndex(tokens, sourceKindIndex, "data modify ... $mutation <value|from> ...", location)
     val values = readDataModifyValues(command, tokens, sourceKindIndex, context, location)
     if (values.isEmpty()) return null
+    val listIndex =
+        when (mutation) {
+            "prepend" -> 0
+            "append" -> -1
+            else -> insertIndex
+        }
+    val liveStorage = (target as? DataTargetSpec.Storage)?.takeIf { profile.id == "26.3" && (mutation == "append" || mutation == "prepend") }
     val before = dataTargetNbtValues(target, location).map { it.deepCopy() }
     var changed = 0
-    mutateDataTarget(target, location) { targetNbt ->
+    val applyMutation: (JsonObject) -> Boolean = { targetNbt ->
         changed +=
             when (mutation) {
                 "set" -> JsonPaths.setCount(targetNbt, path, values.last())
                 "merge" -> JsonPaths.mergeValues(targetNbt, path, values)
-                "prepend" -> JsonPaths.insertValues(targetNbt, path, 0, values, location)
-                "append" -> JsonPaths.insertValues(targetNbt, path, -1, values, location)
-                else -> JsonPaths.insertValues(targetNbt, path, checkNotNull(insertIndex), values, location)
+                else ->
+                    JsonPaths.insertValues(
+                        targetNbt,
+                        path,
+                        checkNotNull(listIndex),
+                        values,
+                        location,
+                        validateAllTargets = liveStorage == null,
+                    )
             }
         changed != 0
+    }
+    if (liveStorage == null) {
+        mutateDataTarget(target, location, applyMutation)
+    } else {
+        // Vanilla keeps mutations to earlier matches if a later list target fails.
+        applyMutation(world.storage(liveStorage.id))
     }
     val after = dataTargetNbtValues(target, location).map { it.deepCopy() }
     return recordDataMutationOutputResult(
@@ -794,7 +870,7 @@ internal fun DatapackSandbox.parseDataTarget(
         }
         "block" -> {
             requireSizeFrom(tokens, index, 4, "data block <x> <y> <z>", location)
-            DataTargetSpec.Block(parseBlockPos(tokens, index + 1, context, location)) to index + 4
+            DataTargetSpec.Block(parseBlockPos(tokens, index + 1, context, location), context.dimension) to index + 4
         }
         else -> unsupportedFeature("Unsupported data target '${tokens[index].text}'", profile.id, location)
     }
@@ -806,8 +882,14 @@ internal fun DatapackSandbox.dataTargetNbtValues(
 ): List<JsonObject> =
     when (target) {
         is DataTargetSpec.Storage -> listOf(world.storage(target.id))
-        is DataTargetSpec.Entities -> target.entities.map { it.fullNbt(profile, location) }
-        is DataTargetSpec.Block -> listOf(world.requireBlock(target.pos).fullNbt(target.pos, profile, location))
+        is DataTargetSpec.Entities -> target.entities.map { NbtSchemas.liveEntityNbt(it, world, profile, location) }
+        is DataTargetSpec.Block -> {
+            val block = world.terrain(target.dimension).requireBlock(target.pos)
+            if (!NbtSchemas.hasBlockEntity(block, profile)) {
+                throw CommandFailure("Block ${block.id} at ${target.pos} does not expose block entity NBT", location)
+            }
+            listOf(block.fullNbt(target.pos, profile, location))
+        }
     }
 
 internal fun DatapackSandbox.recordDataMutationOutput(
@@ -893,7 +975,7 @@ internal fun DatapackSandbox.mutateDataTarget(
             updated.entrySet().forEach { (key, value) -> storage.add(key, value) }
         }
         is DataTargetSpec.Block -> {
-            val block = world.requireBlock(target.pos)
+            val block = world.terrain(target.dimension).requireBlock(target.pos)
             val updated = block.fullNbt(target.pos, profile, location)
             if (!mutation(updated)) return
             block.writeFullNbt(target.pos, profile, updated, location)

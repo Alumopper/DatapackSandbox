@@ -1,6 +1,7 @@
 package moe.afox.dpsandbox.core.command
 
 import com.google.gson.JsonPrimitive
+import moe.afox.dpsandbox.core.CommandFailure
 import moe.afox.dpsandbox.core.CommandToken
 import moe.afox.dpsandbox.core.ContextNumberProviders
 import moe.afox.dpsandbox.core.DatapackSandbox
@@ -29,13 +30,13 @@ internal fun DatapackSandbox.computeValue(tokens: List<CommandToken>, start: Int
         "entity" -> {
             val entity =
                 EntitySelectors.select(world, tokens[index].text, context, location).singleOrNull()
-                    ?: throw SandboxException(DiagnosticCode.COMMAND_ERROR, "Compute entity requires exactly one target", location)
+                    ?: throw CommandFailure("Compute entity requires exactly one target", location)
             predicate = predicate.copy(targetEntity = entity)
             index++
         }
         "block" -> {
             val pos = parseBlockPos(tokens, index, context, location)
-            val block = world.block(pos)
+            val block = world.terrain(context.dimension).block(pos)
             predicate = predicate.copy(block = block?.id, blockState = block)
             index += 3
         }
@@ -55,10 +56,19 @@ internal fun DatapackSandbox.computeValue(tokens: List<CommandToken>, start: Int
 
 internal fun DatapackSandbox.executeCompute(tokens: List<CommandToken>, location: SourceLocation?, context: ExecutionContext) {
     val computed = computeValue(tokens, 1, context, location)
-    val floating = computed.value.asNumber is Float
-    val scale = tokens.getOrNull(computed.nextIndex)?.text?.let { parseDouble(it, "compute scale", location) } ?: 1.0
+    val number = computed.value.asNumber
+    val floating = number is Float
     if (tokens.size > computed.nextIndex + if (floating) 1 else 0) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Unexpected compute arguments", location)
-    val result = if (floating) floor(computed.value.asDouble * scale) else computed.value.asDouble
-    if (!result.isFinite() || result < Int.MIN_VALUE || result > Int.MAX_VALUE) throw SandboxException(DiagnosticCode.COMMAND_ERROR, "Compute result is outside the integer range", location)
-    world.recordOutput("compute", "data", text = result.toInt().toString())
+    val result =
+        if (number is Float) {
+            val scale =
+                tokens.getOrNull(computed.nextIndex)?.text?.let { raw ->
+                    raw.toFloatOrNull()?.takeIf { it.isFinite() }
+                        ?: throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid compute scale '$raw'", location)
+                } ?: 1f
+            floor((number * scale).toDouble()).toInt()
+        } else {
+            number.toInt()
+        }
+    world.recordOutput("compute", "data", text = result.toString())
 }

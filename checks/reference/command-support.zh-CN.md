@@ -65,60 +65,61 @@ java -jar cli/build/libs/datapack-sandbox-cli.jar commands --json --output build
 | `compute` | 部分支持 | `modeled` | Minecraft 26.3 整数/浮点上下文 provider，支持 default、entity 和 block 上下文；计算算术及已实现的 storage、score 和资源引用 provider。 |
 | `damage` | 部分支持 | `modeled` | 降低实体或玩家生命值，结构化输出支持 `at`、`by`、`from` 上下文，会为自定义伤害来源暴露已加载的 `damage_type` JSON 元数据，发出沙盒 damage/death advancement 事件，并记录生命值变化；display、marker、interaction、Marker 模式盔甲架和带 `Invulnerable` 的实体拒绝伤害；不计算盔甲、无敌帧、死亡掉落和完整战斗规则。 |
 | `data` | 部分支持 | `modeled` | 支持带可选数值 scale 的 `get`，以及 `merge`、`modify`、`remove`，目标支持 `storage`、`entity`、`block`；写入类操作会记录结构化前后输出；path 支持字段、正/负数字索引和简单对象匹配；`modify` 支持 `value`、`from` 和 `string` 来源；append/prepend/insert 会拒绝已存在的非列表目标而不是覆盖它；顶层 NBT 字段经过 schema 校验。 |
-| `datapack` | 部分支持 | `modeled` | `list [available|enabled]` 会在结构化 payload 中报告已加载 pack 路径、typed/raw/tag/resource-index 资源数量、资源覆盖诊断和缺失引用诊断；`enable`/`disable` 作为 no-op 接受，因为沙盒创建后 pack 顺序固定，并会记录请求的 pack 名称和顺序参数供断言。 |
+| `datapack` | 部分支持 | `modeled` | 列出启用和可用的数据包。26.3 可在内存中创建包，启用、禁用或调整包的顺序会改变实际生效的资源。 |
 | `debug`、`jfr`、`perf` | 空操作 | `observed-noop` | 接受 action/参数 token 并记录结构化 debug 输出；不模拟 profiling 和 flight recording。 |
 | `defaultgamemode` | 支持 | `modeled` | 存储世界默认游戏模式，并记录结构化前后输出。 |
 | `difficulty` | 支持 | `modeled` | 存储并报告世界难度，并记录结构化前后输出。 |
-| `dialog` | 未支持 | `unsupported` | 不模拟客户端 dialog UI 或 dialog 选择状态；按配置的 unsupported 策略处理。 |
+| `dialog` | 部分支持 | `observed-noop` | 记录显示和清除对话框的事件、目标玩家和对话框内容。 |
 | `deop`、`op` | 空操作 | `observed-noop` | 记录请求的权限目标为结构化 debug 输出；不存储权限状态。 |
 | `effect` | 部分支持 | `modeled` | `give`、`clear`；更新玩家效果状态并触发相关 advancement 事件，也会更新非玩家实体 active effects，并通过 snapshot 和 `ActiveEffects` NBT 暴露；记录可用于 report/assertion 的结构化输出。 |
 | `enchant` | 部分支持 | `modeled` | 向玩家选中物品和非玩家实体主手装备写入附魔组件；命中已加载资源时会在结构化输出中暴露 `enchantment` JSON 元数据，并记录修改后的物品用于 report/assertion；不检查可附魔性。 |
-| `execute` | 部分支持 | `modeled` | 支持 `as`、`at`、`on target`, `on attacker`, `on origin`、`positioned <pos>`、`positioned as <selector>`、`align`、`anchored`、`facing`、`in`、`rotated`、`store`、`if`、`unless`、`run` 的核心路径；`on target`/`on attacker` 会解析 interaction 实体最后记录的右击/攻击玩家；`as` 只切换执行者，`at` 会把执行位置、维度和旋转移动到目标实体，`positioned as` 只移动执行位置；`align` 会对校验过的 `x`/`y`/`z` 轴取整；`rotated` 和 `facing` 会更新命令旋转上下文，供 `tp` 的相对旋转参数和局部坐标使用；`anchored` 会更新局部坐标基准点；`store` 目标覆盖 score、storage、entity NBT、block NBT 和 bossbar value/max，NBT 目标会按 byte/short/int/long/float/double 类型和 scale 转换数值，整数类型使用窄化转换语义，嵌套条件失败和 `return fail` 会按 success/result `0` 写入；条件覆盖 `entity`、`score`、`data`、`block`、`blocks`、`predicate`、`function`、`dimension`、`biome` 和 `loaded`。 |
+| `execute` | 部分支持 | `modeled` | 支持 `as`、`at`、`on target`, `on attacker`, `on origin`、`positioned <pos>`、`positioned as <selector>`、`align`、`anchored`、`facing`、`in`、`rotated`、`store`、`if`、`unless`、`run` 的核心路径；`on target`/`on attacker` 会解析 interaction 实体最后记录的右击/攻击玩家；`as` 只切换执行者，`at` 会把执行位置、维度和旋转移动到目标实体，`positioned as` 只移动执行位置；`align` 会对校验过的 `x`/`y`/`z` 轴取整；`rotated` 和 `facing` 会更新命令旋转上下文，供 `tp` 的相对旋转参数和局部坐标使用；`anchored` 会更新局部坐标基准点；`store` 目标覆盖 score、storage、entity NBT、block NBT 和 bossbar value/max，NBT 目标会按 byte/short/int/long/float/double 类型和 scale 转换数值，整数类型使用窄化转换语义，嵌套条件失败和 `return fail` 会按 success/result `0` 写入；条件覆盖 `entity`、`score`、`data`、`block`、`blocks`、`predicate`、`function`、`dimension`、`biome` 和 `loaded`。 26.3 也支持直接乘客和已记录的实体关系、高度图、物品计数、槽位、群系标签和秒表条件。 |
 | `experience`、`xp` | 部分支持 | `modeled` | `add`、`set`、`query`；玩家 points 与 levels 分开存储；修改和 query 命令都会记录结构化 data 输出，供断言和 `execute store result` 使用。 |
 | `fetchprofile` | 未支持 | `unsupported` | 不执行网络 profile 查询；按配置的 unsupported 策略处理。 |
-| `fill` | 部分支持 | `modeled` | `fill <from> <to> <block[state]{nbt}> [replace|keep|destroy|hollow|outline]`；记录结构化变化位置输出；位置参数支持局部坐标；不执行更新或掉落。 |
-| `fillbiome` | 部分支持 | `modeled` | 为显式方块范围记录 biome 覆盖，并记录结构化变化位置输出；同一批显式覆盖可被 `execute if biome` 和 predicate `location_check` 的 biome 条件读取；不模拟区块 biome 容器或生成效果。 |
+| `fill` | 部分支持 | `modeled` | `fill <from> <to> <block[state]{nbt}> [replace|keep|destroy|hollow|outline]`；记录结构化变化位置输出；位置参数支持局部坐标；不执行更新或掉落。 26.3 支持替换过滤器和 strict 模式。 |
+| `fillbiome` | 部分支持 | `modeled` | 按执行维度存储群系，26.3 使用边长为四格的单元，支持群系标签过滤。 |
 | `forceload` | 部分支持 | `modeled` | `add`、`remove`、`remove all`、`query`、`query <pos>`；记录强加载 chunk 坐标，并为修改和 query 记录结构化输出。 |
 | `function` | 支持 | `modeled` | 可调用单个函数或函数标签。宏参数可用内联 SNBT 复合标签或 `with <数据源> [路径]` 传入。函数没有显式返回值时，`execute store` 保留目标原值。[宏参数](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-20-2) |
 | `gamemode` | 支持 | `modeled` | `gamemode <mode> [targets]`；更新沙盒玩家游戏模式，并记录结构化前后输出。 |
-| `gamerule` | 部分支持 | `modeled` | 存储任意 gamerule 字符串值，并为修改/query 记录结构化输出；不执行具体游戏规则副作用。 |
+| `gamerule` | 部分支持 | `modeled` | 26.3 校验规则 ID、值类型和范围，提供默认值。advance_time 控制时钟推进。 |
 | `give` | 部分支持 | `modeled` | 向玩家背包添加物品，记录可用于 report/assertion 的结构化输出；物品含匹配组件且命中已加载资源时会暴露 equipment asset、banner pattern、instrument、jukebox song 和 armor trim material/pattern 元数据；触发 inventory advancement 事件；item argument 支持沙盒 JSON/SNBT-lite NBT 和 components payload。 |
 | `help` | 部分支持 | `modeled` | 输出命令根节点和基础沙盒帮助。 |
-| `item` | 部分支持 | `modeled` | `replace entity|block ... with <item> [count]` 和 `from entity|block ...`；`replace` 与 `modify` 会记录可用于 report/assertion 的结构化输出，物品含匹配组件且命中已加载资源时会暴露 equipment asset、banner pattern、instrument、jukebox song 和 armor trim material/pattern 元数据；item argument 支持沙盒 JSON/SNBT-lite NBT 和 components payload；container item-stack NBT 校验接受旧/新版 `Count`/`count` 与 `Slot`/`slot` 别名；entity 槽位覆盖玩家背包、当前主手、`enderchest.*`、普通非玩家装备、盔甲架装备和 item display 的 `inventory.0`，其他非生物特殊实体拒绝装备槽；`modify entity|block ... <modifier>` 会应用常用 item modifier 函数（`set_components`、`set_custom_data`、`set_count`、`limit_count`、`set_item`、`discard`、`set_damage`、`set_name`、`set_lore`、`copy_nbt`、`copy_components`、`filtered`、`reference`、`sequence`）。 |
+| `item` | 部分支持 | `modeled` | `replace entity|block ... with <item> [count]` 和 `from entity|block ...`；`replace` 与 `modify` 会记录可用于 report/assertion 的结构化输出，物品含匹配组件且命中已加载资源时会暴露 equipment asset、banner pattern、instrument、jukebox song 和 armor trim material/pattern 元数据；item argument 支持沙盒 JSON/SNBT-lite NBT 和 components payload；container item-stack NBT 校验接受旧/新版 `Count`/`count` 与 `Slot`/`slot` 别名；entity 槽位覆盖玩家背包、当前主手、`enderchest.*`、普通非玩家装备、盔甲架装备和 item display 的 `inventory.0`，其他非生物特殊实体拒绝装备槽；`modify entity|block ... <modifier>` 会应用常用 item modifier 函数（`set_components`、`set_custom_data`、`set_count`、`limit_count`、`set_item`、`discard`、`set_damage`、`set_name`、`set_lore`、`copy_nbt`、`copy_components`、`filtered`、`reference`、`sequence`）。 26.3 中 replace 按顺序写入来源物品，fill 循环使用来源，override 会清空多出的目标槽位。 |
 | `kick` | 空操作 | `observed-noop` | 记录请求的踢出目标和消息为结构化 debug 输出；不移除真实网络会话。 |
 | `kill` | 支持 | `modeled` | 移除选中的沙盒实体，并记录可用于 report/assertion 的结构化目标输出；目标维度命中已加载资源时会暴露 dimension 元数据；玩家执行上下文会为非玩家目标触发 `killed_entity` advancement 事件。 |
 | `list` | 支持 | `modeled` | 报告沙盒玩家及 UUID。 |
-| `locate` | 部分支持 | `modeled` | 接受 `biome`、`structure`、`poi`；虚空世界中报告没有结果。 |
+| `locate` | 部分支持 | `modeled` | 可定位当前维度已记录的群系单元。结构与兴趣点搜索依赖沙盒稀疏世界之外的生成数据。 |
 | `loot` | 部分支持 | `modeled` | 支持 `give`、`insert`、`spawn`、`replace entity`、`replace block`，并记录可用于 report/assertion 的结构化 loot 输出；`spawn` 会在当前执行维度创建 item 实体，命中已加载资源时会暴露 dimension 元数据；`replace entity` 可写入玩家背包、当前主手、`enderchest.*` 槽和非玩家实体装备槽；source 支持 `loot <table>`、`fish <table> <pos> [tool]`、`mine <pos> [tool]`，以及实体声明 `DeathLootTable` 时的 `kill <target>`；还支持沙盒上下文 source：`entity <table> <target>`、`block <table> <pos> [tool]`、`equipment <table> <target> <slot>`；entry 覆盖 item、嵌套 loot table、group、alternatives、sequence，以及带嵌套/optional 值的 item tag，其中 `expand=false` 会输出整个 tag，`expand=true` 会把 tag 内物品作为展开候选参与选择；常用函数覆盖 count、item id、discard、components/custom data、工具组件复制、实体名称复制、确定性附魔组件、工具附魔数量奖励、damage、name 和 lore。 |
 | `me` | 支持 | `modeled` | 记录为 chat 输出事件；命中已加载的命令 chat type 时会暴露 `chat_type` JSON 元数据。 |
 | `msg`、`tell`、`w` | 支持 | `modeled` | 记录为私聊输出事件；命中已加载的命令 chat type 时会暴露 `chat_type` JSON 元数据。 |
 | `pardon`、`pardon-ip` | 空操作 | `observed-noop` | 记录请求的 pardon 目标/IP 为结构化 debug 输出；不存储封禁列表状态。 |
 | `particle` | 部分支持 | `observed-noop` | 记录为 visual 输出事件；不模拟客户端粒子。 |
 | `place` | 部分支持 | `modeled` | `place structure <id> [pos]` 和 `place template <id> [pos] [rotation] [mirror] [integrity] [seed]` 会把已加载的沙盒结构 JSON 资源（`worldgen/structure` 中带 `blocks`/`entities` 或 palette-style blocks）以及 `worldgen/structure`、`structure`、`structures` 目录里的二进制结构 NBT 资源展开到 sparse world，并记录实际变化的方块和实体；二进制 NBT 资源会在结构化输出中暴露 `sourceFormat=binary-structure-nbt`。结构 JSON 可引用 `worldgen/processor_list` 资源执行 `block_ignore`、`protected_blocks`、`jigsaw_replacement`、`capped`、`nop` 和带 block/tag 谓词的 rule 替换 processor；template placement 支持确定性的 `none`/90 度旋转、`front_back`/`left_right` 镜像和 integrity 过滤。`place jigsaw <pool> <target> <maxDepth> [pos]` 会解析已加载的 `worldgen/template_pool` single/legacy/list/feature 结构元素，主池没有可落地元素时会跟随 fallback pool，应用元素 processor，并放置选中的结构或 feature；当 `maxDepth > 1` 时，还会沿结构里的 jigsaw block `pool` connector 做确定性方向偏移展开，并在 payload 中暴露 `jigsawConnections` 方便调试连接链路。`place feature <id> [pos]` 会解析已加载的 `worldgen/placed_feature`/`worldgen/configured_feature` simple_block、block_column、确定性 disk/vegetation_patch/tree/basalt_columns/delta_feature/lake/spring_feature/block_pile/glowstone_blob/forest_rock/netherrack_replace_blobs/chorus_plant/replacement/selector/random_patch/flower JSON 和 sparse-world ore target，在命令位置周围放置或替换一个或多个方块。缺失或不支持的资源仍记录结构化 worldgen intent，`placed=false`。 |
-| `playsound` | 部分支持 | `observed-noop` | 记录为 sound 输出事件。 |
+| `playsound` | 部分支持 | `modeled` | 记录声音、分类、目标、位置、音量、音高和最小音量，并按玩家保存播放请求。 |
+| `posteffect` | 部分支持 | `modeled` | 按玩家保存后处理效果，支持添加、移除、清空和查询。 |
 | `publish` | 空操作 | `observed-noop` | 接受 `allowCommands`、`gamemode` 和 `port`，把请求的 LAN publish 设置记录为结构化 debug 输出；不执行真实网络发布。 |
 | `random` | 部分支持 | `modeled` | `value`、`roll`、`reset`；使用确定性的沙盒随机序列状态，默认混入 world seed，显式 reset seed 时优先使用 reset 值；value/roll/reset 会记录结构化序列状态输出，供断言和 `execute store result` 使用。 |
 | `recipe` | 部分支持 | `modeled` | `give`、`take`；支持对已加载数据包 recipe 使用 `*`，更新玩家 recipe 集合并记录 changed 数量和实际变更的 recipe id 列表。 |
-| `reload` | 空操作 | `observed-noop` | 原版命令会记录结构化 no-op payload；REPL 工具命令 `reload` 会真正重载数据包并保留世界状态。 |
+| `reload` | 部分支持 | `modeled` | 26.3 重新读取已启用的资源包，在下一刻运行加载标签。读取失败时保留上次加载的资源。 |
 | `return` | 支持 | `modeled` | `return <整数>` 成功返回该整数，包括零和负数。`return fail` 返回失败。`return run` 传递成功状态和结果值，无结果时返回失败。函数标签用于条件判断时，第一个显式返回值决定结果。[Java 版函数规则](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-20-3) |
 | `ride` | 部分支持 | `modeled` | 记录载具和乘客关系，并记录结构化 mount/dismount 输出；不模拟控制或物理。 |
 | `rotate` | 部分支持 | `modeled` | 更新 yaw/pitch，并记录结构化前后旋转输出。 |
 | `save-all`、`save-off`、`save-on` | 空操作 | `observed-noop` | 记录请求的存档生命周期动作，包括 `save-all flush`，为结构化 debug 输出；不修改真实文件保存模式。 |
 | `say` | 支持 | `modeled` | 记录为 chat 输出事件；命中已加载的命令 chat type 时会暴露 `chat_type` JSON 元数据。 |
-| `schedule` | 部分支持 | `modeled` | `schedule function <id> <time> [append|replace]`、`schedule clear <id>`；记录结构化调度和清除输出。 |
-| `scoreboard` | 部分支持 | `modeled` | objectives 支持 `add`、`remove`、`list`、`modify`、`setdisplay`；`modify` 会记录 display name、render type 和 display-auto-update 元数据，display slot 会进入 snapshot，修改会记录结构化输出；players 支持 `set`、`add`、`remove`、`get`、`reset`、`list`、`enable`、`operation`；`players get` 会记录结构化 data 输出，供断言和 `execute store result` 使用。 |
+| `schedule` | 部分支持 | `modeled` | `schedule function <id> <time> [append|replace]`、`schedule clear <id>`；记录结构化调度和清除输出。 26.3 接受函数标签和带小数的时长。 |
+| `scoreboard` | 部分支持 | `modeled` | objectives 支持 `add`、`remove`、`list`、`modify`、`setdisplay`；`modify` 会记录 display name、render type 和 display-auto-update 元数据，display slot 会进入 snapshot，修改会记录结构化输出；players 支持 `set`、`add`、`remove`、`get`、`reset`、`list`、`enable`、`operation`；`players get` 会记录结构化 data 输出，供断言和 `execute store result` 使用。 26.3 保存分数显示名，以及目标或分数的数字格式。 |
 | `seed` | 支持 | `modeled` | 报告确定性的沙盒 seed。 |
 | `setblock` | 部分支持 | `modeled` | 修改稀疏世界方块状态和方块实体 NBT，并记录结构化前后方块输出；位置参数支持局部坐标；不执行邻居更新。 |
 | `setidletimeout` | 空操作 | `observed-noop` | 校验并记录请求的 idle timeout 分钟数为结构化 debug 输出；不模拟玩家空闲踢出。 |
 | `setworldspawn` | 部分支持 | `modeled` | 存储世界出生点和角度，并记录结构化出生点输出；命中已加载资源时会暴露 dimension 元数据。 |
 | `spawnpoint` | 部分支持 | `modeled` | 存储玩家出生点和角度，并记录结构化目标输出；命中已加载资源时会暴露 dimension 元数据。 |
 | `spectate` | 部分支持 | `modeled` | 设置旁观模式并记录目标；不模拟客户端镜头状态。 |
-| `spreadplayers` | 部分支持 | `modeled` | 确定性地把选中实体分布到中心附近；不实现原版碰撞/队伍算法。 |
+| `spreadplayers` | 部分支持 | `modeled` | 26.3 根据高度、范围和最小间距，将实体或队伍分散到沙盒中已有的安全地表。 |
 | `stop` | 空操作 | `observed-noop` | 记录结构化 debug 生命周期请求；宿主进程仍然控制运行时，不会被沙盒命令停止。 |
-| `stopsound` | 部分支持 | `observed-noop` | 记录为 sound 输出事件。 |
-| `stopwatch` | 未支持 | `unsupported` | 不模拟原版 stopwatch 状态；按配置的 unsupported 策略处理。 |
+| `stopsound` | 部分支持 | `modeled` | 按分类或声音 ID 清除指定玩家的播放请求。 |
+| `stopwatch` | 部分支持 | `modeled` | 支持创建、查询、重启和移除具名秒表，按实际经过的时间计时。 |
 | `summon` | 部分支持 | `modeled` | 在当前执行维度创建带位置、tag 和 schema 校验 NBT 的实体，并记录可用于 report/assertion 的结构化创建输出；命中已加载资源时会暴露 dimension/dimension_type 元数据，以及 cat/chicken/cow/frog/painting/pig/wolf 等实体 variant 元数据。display 会校验方块/物品/文本内容、变换、渲染属性、成组变换/样式插值和传送插值；盔甲架会校验 Pose、Marker、Small、ShowArms、NoBasePlate、DisabledSlots；marker 保留任意复合 `data`；interaction 会建模 width/height/response、最近攻击/右击记录、命中箱和关系目标。派生渲染状态与命中箱进入实体 snapshot 的 `special`；不执行客户端绘制或实体 AI。 |
-| `swing` | 未支持 | `unsupported` | 不模拟客户端挥手动画；按配置的 unsupported 策略处理。 |
+| `swing` | 部分支持 | `observed-noop` | 记录挥手的实体、手、动作和时长。 |
 | `tag` | 支持 | `modeled` | `add`、`remove`、`list`。 |
 | `team` | 部分支持 | `modeled` | `add`、`remove`、`list`、`join`、`leave`、`empty`、`modify`；记录结构化队伍/成员/选项输出，不执行 gameplay 副作用。 |
 | `teammsg`、`tm` | 支持 | `modeled` | 记录为 team chat 输出事件；命中已加载的命令 chat type 时会暴露 `chat_type` JSON 元数据。 |
@@ -126,12 +127,12 @@ java -jar cli/build/libs/datapack-sandbox-cli.jar commands --json --output build
 | `teleport`、`tp` | 部分支持 | `modeled` | 坐标传送支持局部坐标、可选旋转、`facing` 和当前执行维度；目标实体传送会复制目标位置、维度和旋转；display 的 `teleport_duration` 会产生确定性的 snapshot 渲染位置插值，而 selector 会立即使用服务端目标位置；记录可用于 report/assertion 的结构化移动输出，命中已加载资源时会暴露 from/to dimension 元数据。 |
 | `tellraw` | 支持 | `modeled` | 解析 JSON text component 并记录输出事件。 |
 | `tick` | 部分支持 | `modeled` | `query`、`rate`、`freeze`、`unfreeze`、`step`、`sprint`、`stop`；更新沙盒 tick 状态，可推进 tick，并记录结构化状态/推进输出用于调试。 |
-| `time` | 部分支持 | `modeled` | `set`、`add`、`query daytime|gametime|day`；修改和 query 都会记录结构化 data 输出，供断言和 `execute store result` 使用。 |
+| `time` | 部分支持 | `modeled` | 26.3 支持指定时钟、暂停、恢复、倍率、时间标记，以及查询时间线和周期数。历史版本使用其原有的时间查询语法。 |
 | `title` | 支持 | `modeled` | `clear`、`reset`、`title`、`subtitle`、`actionbar`、`times` 输出事件。 |
 | `transfer` | 部分支持 | `observed-noop` | 记录请求的 host、port、目标玩家和接受的语法为结构化 debug 输出；不执行真实网络/server transfer。 |
 | `trigger` | 部分支持 | `modeled` | `trigger <objective> [add|set] [value]`；使用当前/default 玩家。 |
 | `unpublish` | 未支持 | `unsupported` | 不模拟 LAN 发布状态；按配置的 unsupported 策略处理。 |
-| `version` | 未支持 | `unsupported` | 不模拟原版 version report 命令行为；按配置的 unsupported 策略处理。 |
+| `version` | 部分支持 | `modeled` | 报告当前使用的 Minecraft 版本。 |
 | `waypoint` | 未支持 | `unsupported` | 不模拟 waypoint 传输或客户端 UI；按配置的 unsupported 策略处理。 |
 | `weather` | 部分支持 | `modeled` | `clear`、`rain`、`thunder`；存储状态，并记录结构化天气输出。 |
 | `whitelist` | 空操作 | `observed-noop` | 接受 `add`、`remove`、`list`、`on`、`off`、`reload`，记录请求的 whitelist 动作为结构化 debug 输出；不存储白名单状态。 |

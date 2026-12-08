@@ -174,18 +174,26 @@ object JsonPaths {
         insertValues(root, path, index, listOf(value), location)
     }
 
-    internal fun insertValues(root: JsonObject, path: String, index: Int, values: List<JsonElement>, location: SourceLocation?): Int {
-        val lists =
-            NbtPath.parse(path).getOrCreate(root, ::JsonArray).map {
-                if (!it.isJsonArray) throw CommandFailure("Data path '$path' is not a list", location)
-                it.asJsonArray
-            }
-        for (list in lists) {
+    internal fun insertValues(
+        root: JsonObject,
+        path: String,
+        index: Int,
+        values: List<JsonElement>,
+        location: SourceLocation?,
+        validateAllTargets: Boolean = true,
+    ): Int {
+        val targets = NbtPath.parse(path).getOrCreate(root, ::JsonArray)
+        if (validateAllTargets && targets.any { !it.isJsonArray }) {
+            throw CommandFailure("Data path '$path' is not a list", location)
+        }
+        for (target in targets) {
+            if (!target.isJsonArray) throw CommandFailure("Data path '$path' is not a list", location)
+            val list = target.asJsonArray
             val offset = if (index < 0) list.size() + index + 1 else index
             if (offset !in 0..list.size()) throw CommandFailure("Invalid list insertion index $index", location)
             list.asList().addAll(offset, values.map { it.deepCopy() })
         }
-        return lists.size
+        return targets.size
     }
 
     fun remove(

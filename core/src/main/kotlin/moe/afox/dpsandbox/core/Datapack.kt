@@ -298,6 +298,8 @@ data class Datapack(
     val resourceIndex: List<ResourceIndexEntry> = emptyList(),
     val warnings: List<DatapackWarning> = emptyList(),
 ) {
+    internal var inputs: PackInputs? = null
+
     /**
      * Builds a deterministic summary of loaded resources, overlays, and direct missing references.
      */

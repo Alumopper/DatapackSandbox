@@ -10,7 +10,14 @@ internal fun SandboxWorld.restoreCheckpointState(source: SandboxWorld) {
 
 private fun SandboxWorld.replaceStateFrom(source: SandboxWorld) {
     setGameTime(source.gameTime)
-    setDayTime(source.dayTime)
+    clocks.replaceWith(source.clocks.mapValues { it.value.copy() })
+    soundRequests.replaceWith(source.soundRequests.mapValues { it.value.toMutableSet() })
+    stopwatches.replaceWith(source.stopwatches)
+    monotonicNanos = source.monotonicNanos
+    postEffects.replaceWith(source.postEffects.mapValues { it.value.toMutableSet() })
+    sequenceSalt = source.sequenceSalt
+    sequenceIncludesWorld = source.sequenceIncludesWorld
+    sequenceIncludesId = source.sequenceIncludesId
     weather = source.weather
     weatherDuration = source.weatherDuration
     difficulty = source.difficulty
@@ -24,6 +31,8 @@ private fun SandboxWorld.replaceStateFrom(source: SandboxWorld) {
     scoreboardObjectiveMetadata.replaceWith(source.scoreboardObjectiveMetadata.mapValues { (_, value) -> value.copy() })
     scoreboardDisplays.replaceWith(source.scoreboardDisplays)
     scores.replaceWith(source.scores)
+    scoreDisplayDetails.replaceWith(source.scoreDisplayDetails.mapValues { it.value.deepCopy() })
+    objectiveNumberFormats.replaceWith(source.objectiveNumberFormats.mapValues { it.value.deepCopy() })
     storages.replaceWith(source.storages.mapValues { (_, value) -> value.deepCopy() })
 
     val copiedEntities = source.entities.map(::copyEntity)
@@ -33,11 +42,14 @@ private fun SandboxWorld.replaceStateFrom(source: SandboxWorld) {
         players[name] = (copiedEntities.firstOrNull { it.uuid == player.uuid } ?: copyEntity(player)) as SandboxPlayer
     }
 
-    blocks.replaceWith(
-        source.blocks.mapValues { (_, block) ->
-            SandboxBlock(block.id, block.properties.toMutableMap(), block.nbt.deepCopy())
-        },
-    )
+    terrains.clear()
+    source.terrains.forEach { (id, original) ->
+        val copy = terrain(id)
+        copy.blocks.putAll(original.blocks.mapValues { (_, block) -> block.copyForClone() })
+        copy.forcedChunks.addAll(original.forcedChunks)
+        copy.importedChunks.addAll(original.importedChunks)
+        copy.biomes.putAll(original.biomes)
+    }
     scheduledFunctions.replaceWith(source.scheduledFunctions)
     outputs.replaceWith(source.outputs.map(::copyOutput))
     traces.replaceWith(source.traces.map(::copyTrace))
@@ -58,8 +70,6 @@ private fun SandboxWorld.replaceStateFrom(source: SandboxWorld) {
     )
     randomSequences.replaceWith(source.randomSequences)
     selectorDraw = source.selectorDraw
-    forcedChunks.replaceWith(source.forcedChunks)
-    biomes.replaceWith(source.biomes)
     worldBorder.copyValuesFrom(source.worldBorder)
     currentCommandSource = null
 }
@@ -102,7 +112,7 @@ private fun copyEntity(source: SandboxEntity): SandboxEntity {
                 yaw = source.yaw,
                 pitch = source.pitch,
                 vehicle = source.vehicle,
-                passengers = source.passengers.toSortedSet(),
+                passengers = source.passengers.toMutableSet(),
                 dimension = source.dimension,
             )
         }
@@ -115,6 +125,9 @@ private fun copyEntity(source: SandboxEntity): SandboxEntity {
         target.vehicle = source.vehicle
         target.passengers.replaceWith(source.passengers)
     }
+    target.hiddenEffects.replaceWith(source.hiddenEffects.mapValues { (_, layers) -> layers.map { it.copy() }.toMutableList() })
+    target.lastAttacker = source.lastAttacker
+    target.lastAttackTick = source.lastAttackTick
     target.ageTicks = source.ageTicks
     target.displayRuntime = source.displayRuntime?.checkpointCopy()
     target.attributes.replaceWith(source.attributes)
@@ -157,7 +170,7 @@ private fun copyTrace(source: CommandTraceEvent): CommandTraceEvent =
             },
     )
 
-private fun SpawnPoint.checkpointCopy(): SpawnPoint = copy(position = position.copy())
+private fun SpawnPoint.checkpointCopy(): SpawnPoint = copy(position = position.copy()).also { it.pitch = pitch }
 
 private fun SandboxWorldBorder.copyValuesFrom(source: SandboxWorldBorder) {
     centerX = source.centerX

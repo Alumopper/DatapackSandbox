@@ -29,9 +29,9 @@
     { "event": { "player": "Steve", "type": "killed_entity", "entity": "minecraft:zombie" } },
     { "event": { "player": "Steve", "type": "entity_killed_player", "entity": "minecraft:skeleton", "damageSource": "minecraft:arrow", "amount": 6.0 } },
     { "event": { "player": "Steve", "type": "location" } },
-    { "event": { "player": "Steve", "type": "changed_dimension", "from": "minecraft:overworld", "to": "minecraft:the_nether" } },
     { "event": { "player": "Steve", "type": "block_placed", "block": "minecraft:stone", "blockPos": [2, 64, 3] } },
     { "event": { "player": "Steve", "type": "block_broken", "block": "minecraft:bee_nest", "blockPos": [4, 64, 5] } },
+    { "event": { "player": "Steve", "type": "changed_dimension", "from": "minecraft:overworld", "to": "minecraft:the_nether" } },
     { "event": { "player": "Steve", "type": "recipe_unlocked", "recipe": "demo:toast" } },
     { "event": { "player": "Steve", "type": "effects_changed" } },
     { "event": { "player": "Steve", "type": "death", "damageSource": "minecraft:void", "amount": 99.0 } }

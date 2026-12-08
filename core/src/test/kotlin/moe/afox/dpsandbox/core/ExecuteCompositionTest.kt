@@ -50,6 +50,24 @@ class ExecuteCompositionTest {
     }
 
     @Test
+    fun `terminal numeric predicates compare against an inline provider`() {
+        val sandbox = sandbox()
+        sandbox.executeCommand("scoreboard objectives add checks dummy")
+        val test = """{"type":"minecraft:storage","storage":"demo:values","path":"bound","fallback":0}"""
+
+        for ((type, value) in listOf("float_value_check" to "2.5", "int_value_check" to "2")) {
+            val condition = """{"type":"minecraft:$type","value":$value,"test":$test}"""
+            val compare = "execute store success score #result checks if predicate $condition"
+            sandbox.executeCommand("data modify storage demo:values bound set value $value")
+            sandbox.executeCommand(compare)
+            assertEquals(1, sandbox.world.getScore("#result", "checks"))
+            sandbox.executeCommand("data modify storage demo:values bound set value 3")
+            sandbox.executeCommand(compare)
+            assertEquals(0, sandbox.world.getScore("#result", "checks"))
+        }
+    }
+
+    @Test
     fun `multiple stores retain terminal entity counts`() {
         val sandbox = sandbox()
         sandbox.executeCommand("scoreboard objectives add checks dummy")

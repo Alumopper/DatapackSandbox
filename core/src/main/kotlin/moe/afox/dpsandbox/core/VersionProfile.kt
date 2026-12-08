@@ -299,7 +299,7 @@ object VersionProfiles {
             dataVersion = 5023,
             dataPackFormat = DataPackFormat.of("121.0"),
             description = "Minecraft Java 26.3 datapack profile",
-            commands = CommandProfile(CommandProfile.minecraft262.roots + "compute"),
+            commands = CommandProfile(CommandProfile.minecraft262.roots + setOf("compute", "posteffect")),
         )
     val default: VersionProfile = minecraft263
     val all: List<VersionProfile> =

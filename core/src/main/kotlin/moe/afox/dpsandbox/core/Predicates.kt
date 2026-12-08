@@ -154,18 +154,17 @@ class PredicateEngine(
                 val floating = canonical(type) == "float_value_check"
 
                 fun number(element: JsonElement?): Double = if (floating) providers.floating(element, context).toDouble() else providers.integer(element, context).toDouble()
-                val value = number(root.get("value"))
                 val range = root.get("test") ?: return true
-                if (range.isJsonPrimitive) {
-                    value == number(range)
-                } else {
-                    (range.asJsonObject.get("min")?.let { value >= number(it) } ?: true) &&
-                        (range.asJsonObject.get("max")?.let { value <= number(it) } ?: true)
-                }
+                testProviderRange(range, { number(root.get("value")) }, ::number)
             }
             "killed_by_player" -> context.attackingPlayer != null
             "survives_explosion" -> true
-            "time_check" -> testRange(context.world.gameTime, root.get("value") ?: root.get("period"), context)
+            "time_check" ->
+                if (profile.id == "26.3") {
+                    testClock(root, context)
+                } else {
+                    testRange(context.world.gameTime, root.get("value") ?: root.get("period"), context)
+                }
             "weather_check" -> {
                 (root.optionalBoolean("raining")?.let { it == context.weather.raining } ?: true) &&
                     (root.optionalBoolean("thundering")?.let { it == context.weather.thundering } ?: true)
@@ -407,7 +406,7 @@ class PredicateEngine(
         }
         predicate.get("nbt")?.let {
             val expected = if (it.isJsonPrimitive) JsonValues.parse(it.asString) else it
-            if (expected.isJsonObject && !matchesNbt(actual.fullNbt(profile), expected)) return false
+            if (expected.isJsonObject && !matchesNbt(NbtSchemas.liveEntityNbt(actual, context.world, profile), expected)) return false
         }
         predicate.getAsJsonObject("location")?.let {
             if (!testLocation(it, null, context.copy(origin = actual.position))) return false
@@ -618,19 +617,19 @@ class PredicateEngine(
         predicate.string("biome")?.let {
             val expected = ResourceLocation.parse(it)
             val pos = BlockPos(floor(x).toInt(), floor(y).toInt(), floor(z).toInt())
-            if (context.world.biomes[pos] != expected) return false
+            if (context.world.terrain(context.dimension ?: context.thisEntity?.dimension ?: context.player?.dimension).biomeAt(pos) != expected) return false
         }
         predicate.get("block")?.let {
             if (!it.isJsonObject) {
                 throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Location block predicate must be an object")
             }
             val pos = BlockPos(floor(x).toInt(), floor(y).toInt(), floor(z).toInt())
-            if (!testBlockPredicate(context.world.block(pos), pos, it.asJsonObject)) return false
+            if (!testBlockPredicate(context.world.terrain(context.dimension ?: context.thisEntity?.dimension ?: context.player?.dimension).block(pos), pos, it.asJsonObject)) return false
         }
         return true
     }
 
-    private fun testBlockPredicate(
+    internal fun testBlockPredicate(
         block: SandboxBlock?,
         pos: BlockPos,
         predicate: JsonObject,
@@ -694,6 +693,7 @@ class PredicateEngine(
         tagId: ResourceLocation,
         visited: MutableSet<ResourceLocation>,
     ): Boolean {
+        if (profile.id == "26.3") return datapack.containsTagMember(profile, "block", tagId, id)
         if (!visited.add(tagId)) {
             throw SandboxException(DiagnosticCode.COMMAND_ERROR, "Recursive block tag reference: $tagId")
         }
@@ -801,6 +801,30 @@ class PredicateEngine(
             } == true
         visited.remove(tagId)
         return result
+    }
+
+    private fun testClock(root: JsonObject, context: PredicateContext): Boolean {
+        val id = ResourceLocation.parse(root.requiredString("clock"))
+        val ticks =
+            context.world.clocks[id]?.ticks
+                ?: throw SandboxException(DiagnosticCode.RESOURCE_NOT_FOUND, "Missing clock '$id'")
+        val period = root.get("period")?.asLong
+        val actual = (period?.let { ticks % it } ?: ticks).toInt()
+        val range = root.get("value") ?: throw SandboxException(DiagnosticCode.INPUT_FORMAT, "time_check requires value")
+        val providers = ContextNumberProviders(datapack, profile)
+        return testProviderRange(range, { actual.toDouble() }) { providers.integer(it, context).toDouble() }
+    }
+
+    private fun testProviderRange(range: JsonElement, actual: () -> Double, number: (JsonElement) -> Double): Boolean {
+        if (!range.isJsonObject || range.asJsonObject.has("type")) {
+            return actual() == number(range)
+        }
+        val bounds = range.asJsonObject
+        val min = bounds.get("min")
+        val max = bounds.get("max")
+        if (min == null && max == null) return true
+        val value = actual()
+        return (min == null || value >= number(min)) && (max == null || value <= number(max))
     }
 
     private fun testRange(

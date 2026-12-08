@@ -1,6 +1,7 @@
 package moe.afox.dpsandbox.core.command
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import moe.afox.dpsandbox.core.CommandFailure
 import moe.afox.dpsandbox.core.CommandToken
 import moe.afox.dpsandbox.core.DatapackSandbox
 import moe.afox.dpsandbox.core.DiagnosticCode
@@ -15,6 +16,7 @@ import moe.afox.dpsandbox.core.SandboxEntity
 import moe.afox.dpsandbox.core.SandboxException
 import moe.afox.dpsandbox.core.SandboxPlayer
 import moe.afox.dpsandbox.core.SourceLocation
+import moe.afox.dpsandbox.core.mergeEffect
 import moe.afox.dpsandbox.core.toJson
 import moe.afox.dpsandbox.core.unsupportedFeature
 
@@ -23,8 +25,11 @@ internal fun DatapackSandbox.executeClear(
     location: SourceLocation?,
     context: ExecutionContext,
 ) {
-    val targets = tokens.getOrNull(1)?.text?.let { resolvePlayers(it, location, context) } ?: world.players.values.toList()
-    val item = tokens.getOrNull(2)?.text?.let { parseItemStackArgument(it, 1, location) }
+    val targets =
+        tokens.getOrNull(1)?.text?.let { resolvePlayers(it, location, context) } ?: listOf(
+            context.entity as? SandboxPlayer ?: throw CommandFailure("clear requires a player", location),
+        )
+    val item = tokens.getOrNull(2)?.text?.let { itemCommands.itemFilter(it, location) }
     val maxCount = tokens.getOrNull(3)?.text?.let { parseInt(it, "clear max count", location) } ?: Int.MAX_VALUE
     if (maxCount < 0) {
         throw SandboxException(DiagnosticCode.INPUT_FORMAT, "clear max count must be non-negative", location)
@@ -37,17 +42,18 @@ internal fun DatapackSandbox.executeClear(
         val iterator = player.inventory.listIterator()
         while (iterator.hasNext()) {
             val stack = iterator.next()
-            if (item == null || stack.matchesClearItem(item)) {
+            if (stack.count > 0 && (item == null || item(stack))) {
                 matched += stack.count
                 if (!queryOnly && remaining > 0) {
                     val removedFromStack = minOf(stack.count, remaining)
                     stack.count -= removedFromStack
                     remaining -= removedFromStack
                     removed += removedFromStack
-                    if (stack.count <= 0) iterator.remove()
+                    if (stack.count <= 0) iterator.set(ItemStack(ResourceLocation.parse("air"), 0))
                 }
             }
         }
+        if (!queryOnly) while (player.inventory.lastOrNull()?.count == 0) player.inventory.removeLast()
     }
     val result = if (queryOnly) matched else removed
     world.recordOutput(
@@ -57,13 +63,16 @@ internal fun DatapackSandbox.executeClear(
         payload =
             JsonObject().also { payload ->
                 payload.add("targets", JsonArray().also { array -> targets.forEach { array.add(it.name) } })
-                item?.let { payload.addProperty("item", it.id.toString()) }
+                tokens.getOrNull(2)?.let { payload.addProperty("item", it.text) }
                 payload.addProperty("maxCount", maxCount)
                 payload.addProperty("query", queryOnly)
                 payload.addProperty("matched", matched)
                 payload.addProperty("removed", removed)
             },
     )
+    if (result == 0) {
+        throw CommandFailure("No matching items", location)
+    }
 }
 
 internal fun DatapackSandbox.executeGive(
@@ -76,7 +85,8 @@ internal fun DatapackSandbox.executeGive(
     val item = parseItemStackArgument(tokens[2].text, count.coerceAtLeast(0), location)
     val players = resolvePlayers(tokens[1].text, location, context)
     players.forEach { player ->
-        player.inventory += item.copyStack()
+        val emptySlot = player.inventory.indexOfFirst { it.count == 0 }
+        if (emptySlot < 0) player.inventory += item.copyStack() else player.inventory[emptySlot] = item.copyStack()
         advancements.handle(PlayerEvent(player.name, "inventory_changed", item = item.copyStack()))
     }
     world.recordOutput(
@@ -104,15 +114,27 @@ internal fun DatapackSandbox.executeEffect(
         "give" -> {
             requireSize(tokens, 4, "effect give <targets> <effect> [seconds] [amplifier] [hideParticles]", location)
             val effect = ResourceLocation.parse(tokens[3].text)
-            val duration = tokens.getOrNull(4)?.text?.let { parseInt(it, "effect seconds", location) * 20 } ?: 600
+            val instant = effect.namespace == "minecraft" && effect.path in setOf("instant_health", "instant_damage", "saturation")
+            val duration =
+                tokens.getOrNull(4)?.text?.let {
+                    if (it == "infinite") {
+                        -1
+                    } else {
+                        val seconds = parseInt(it, "effect duration", location)
+                        if (seconds !in 1..1_000_000) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid effect duration", location)
+                        if (instant) seconds else seconds * 20
+                    }
+                } ?: if (instant) 1 else 600
             val amplifier = tokens.getOrNull(5)?.text?.let { parseInt(it, "effect amplifier", location) } ?: 0
+            if (amplifier !in 0..255 || tokens.size > 7) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid effect arguments", location)
             val hide = tokens.getOrNull(6)?.text?.let { parseBoolean(it, "hide particles", location) } ?: false
             val entities = EntitySelectors.select(world, tokens[2].text, context, location)
             val effectState = PlayerEffect(effect, duration, amplifier, hide)
-            entities.forEach { entity ->
-                applyEffect(entity, effectState)
+            val changed = entities.filter { applyEffect(it, effectState) }
+            if (changed.isEmpty()) {
+                throw CommandFailure("No effects changed", location)
             }
-            recordEffectOutput("effect give", entities, effectState)
+            recordEffectOutput("effect give", changed, effectState)
         }
         "clear" -> {
             requireSize(tokens, 3, "effect clear <targets> [effect]", location)
@@ -130,20 +152,17 @@ internal fun DatapackSandbox.executeEffect(
 internal fun DatapackSandbox.applyEffect(
     entity: SandboxEntity,
     effect: PlayerEffect,
-) {
-    if (entity is SandboxPlayer) {
-        entity.effects += effect.id
-        entity.effectDetails[effect.id] = effect
-        advancements.handle(PlayerEvent(entity.name, "effects_changed"))
-    } else {
-        entity.activeEffects[effect.id] = effect
-    }
+): Boolean {
+    val changed = entity.mergeEffect(effect)
+    if (changed && entity is SandboxPlayer) advancements.handle(PlayerEvent(entity.name, "effects_changed"))
+    return changed
 }
 
 internal fun DatapackSandbox.clearEffect(
     entity: SandboxEntity,
     effect: ResourceLocation?,
 ) {
+    if (effect == null) entity.hiddenEffects.clear() else entity.hiddenEffects.remove(effect)
     if (entity is SandboxPlayer) {
         if (effect == null) {
             entity.effects.clear()

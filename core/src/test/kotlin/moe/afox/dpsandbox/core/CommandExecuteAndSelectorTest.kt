@@ -492,12 +492,12 @@ class CommandExecuteAndSelectorTest {
         sandbox.executeCommand("""summon minecraft:pig 10 64 10 {Tags:["traveler"]}""")
         val traveler = sandbox.world.entities.single { "traveler" in it.tags }
 
-        sandbox.executeCommand("""execute as @e[tag=traveler,limit=1] rotated 0 0 run tp ^ ^ ^2""")
+        sandbox.executeCommand("""execute as @e[tag=traveler,limit=1] at @s rotated 0 0 run tp ^ ^ ^2""")
         assertEquals(10.0, traveler.position.x, 0.0001)
         assertEquals(64.0, traveler.position.y, 0.0001)
         assertEquals(12.0, traveler.position.z, 0.0001)
 
-        sandbox.executeCommand("""execute as @e[tag=traveler,limit=1] rotated -90 0 run tp ^ ^ ^3""")
+        sandbox.executeCommand("""execute as @e[tag=traveler,limit=1] at @s rotated -90 0 run tp ^ ^ ^3""")
         assertEquals(13.0, traveler.position.x, 0.0001)
         assertEquals(64.0, traveler.position.y, 0.0001)
         assertEquals(12.0, traveler.position.z, 0.0001)
@@ -526,11 +526,11 @@ class CommandExecuteAndSelectorTest {
         sandbox.executeCommand("""summon minecraft:pig 0 64 0 {Tags:["anchor"]}""")
         val anchor = sandbox.world.entities.single { "anchor" in it.tags }
 
-        sandbox.executeCommand("""execute as @e[tag=anchor,limit=1] anchored eyes run tp ^ ^ ^1""")
+        sandbox.executeCommand("""execute as @e[tag=anchor,limit=1] at @s anchored eyes run tp ^ ^ ^1""")
         assertEquals(Position(0.0, 65.0, 1.0), anchor.position)
 
         sandbox.executeCommand("""tp @e[tag=anchor,limit=1] 0 64 0""")
-        sandbox.executeCommand("""execute as @e[tag=anchor,limit=1] anchored feet run tp ^ ^ ^1""")
+        sandbox.executeCommand("""execute as @e[tag=anchor,limit=1] at @s anchored feet run tp ^ ^ ^1""")
         assertEquals(Position(0.0, 64.0, 1.0), anchor.position)
 
         sandbox.executeCommand("""tp @e[tag=anchor,limit=1] 0 64 0""")

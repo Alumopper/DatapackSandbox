@@ -4,6 +4,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import moe.afox.dpsandbox.core.BlockArgument
 import moe.afox.dpsandbox.core.BlockPos
+import moe.afox.dpsandbox.core.CommandFailure
 import moe.afox.dpsandbox.core.CommandToken
 import moe.afox.dpsandbox.core.CommandTokenizer
 import moe.afox.dpsandbox.core.DatapackSandbox
@@ -29,14 +30,17 @@ internal fun DatapackSandbox.executeSetBlock(
     requireSize(tokens, 5, "setblock <pos> <block> [destroy|keep|replace]", location)
     val pos = parseBlockPos(tokens, 1, context, location)
     val block = parseBlockArgument(tokens[4].text, location)
-    val before = world.block(pos)?.copyForClone()
+    val terrain = world.terrain(context.dimension)
+    if (tokens.size > 6) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Unexpected setblock arguments", location)
+    val before = terrain.block(pos)?.copyForClone()
     when (val mode = tokens.getOrNull(5)?.text ?: "replace") {
-        "replace", "destroy", "strict" -> world.setBlock(pos, block.toBlock(pos, profile, location))
-        "keep" -> if (world.block(pos) == null) world.setBlock(pos, block.toBlock(pos, profile, location))
+        "replace", "destroy", "strict" -> terrain.setBlock(pos, block.toBlock(pos, profile, location))
+        "keep" -> if (terrain.block(pos) == null) terrain.setBlock(pos, block.toBlock(pos, profile, location))
         else -> unsupportedFeature("Unsupported setblock mode '$mode'", profile.id, location)
     }
-    val after = world.block(pos)?.copyForClone()
+    val after = terrain.block(pos)?.copyForClone()
     recordSetBlockOutput(pos, tokens.getOrNull(5)?.text ?: "replace", before, after)
+    if (sameBlock(before, after)) throw CommandFailure("Block at $pos did not change", location)
 }
 
 internal fun DatapackSandbox.recordSetBlockOutput(
@@ -78,53 +82,83 @@ internal fun DatapackSandbox.executeClone(
     context: ExecutionContext,
 ) {
     requireSize(tokens, 10, "clone <begin> <end> <destination> [replace|masked|filtered] [force|move|normal]", location)
-    val from = parseBlockPos(tokens, 1, context, location)
-    val to = parseBlockPos(tokens, 4, context, location)
-    val dest = parseBlockPos(tokens, 7, context, location)
-    val maskMode = tokens.getOrNull(10)?.text ?: "replace"
-    val cloneMode = tokens.getOrNull(11)?.text ?: "normal"
-    if (cloneMode !in setOf("normal", "force", "move")) {
-        unsupportedFeature("Unsupported clone mode '$cloneMode'", profile.id, location)
+    var index = 1
+
+    fun dimension(prefix: String): ResourceLocation {
+        if (tokens.getOrNull(index)?.text != prefix) return context.dimension
+        requireIndex(tokens, index + 1, "clone $prefix <dimension>", location)
+        index += 2
+        return ResourceLocation.parse(tokens[index - 1].text)
+    }
+    val source = world.terrain(dimension("from"))
+    val from = parseBlockPos(tokens, index, context, location)
+    val to = parseBlockPos(tokens, index + 3, context, location)
+    index += 6
+    val target = world.terrain(dimension("to"))
+    val dest = parseBlockPos(tokens, index, context, location)
+    index += 3
+    if (tokens.getOrNull(index)?.text == "strict") index++
+    val maskMode = tokens.getOrNull(index++)?.text ?: "replace"
+    val filter =
+        when (maskMode) {
+            "filtered" -> {
+                requireIndex(tokens, index, "clone filtered <block predicate>", location)
+                blockFilter(tokens[index++].text, location)
+            }
+            "replace", "masked" -> null
+            else -> throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Unknown clone mask '$maskMode'", location)
+        }
+    val cloneMode = tokens.getOrNull(index++)?.text ?: "normal"
+    if (cloneMode !in setOf("normal", "force", "move") || index < tokens.size) {
+        throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid clone mode or trailing arguments", location)
     }
     val xs = minOf(from.x, to.x)..maxOf(from.x, to.x)
     val ys = minOf(from.y, to.y)..maxOf(from.y, to.y)
     val zs = minOf(from.z, to.z)..maxOf(from.z, to.z)
-    val copied = mutableListOf<Pair<BlockPos, SandboxBlock>>()
-    for ((dx, x) in xs.withIndex()) {
-        for ((dy, y) in ys.withIndex()) {
-            for ((dz, z) in zs.withIndex()) {
-                val sourcePos = BlockPos(x, y, z)
-                val source = world.block(sourcePos)
-                if (source == null && maskMode == "masked") continue
-                source?.let { copied += BlockPos(dest.x + dx, dest.y + dy, dest.z + dz) to it.copyForClone() }
+    checkRegionSize(xs, ys, zs, location)
+
+    fun overlaps(range: IntRange, start: Int) = start <= range.last && start.toLong() + range.last - range.first >= range.first
+    if (source === target && cloneMode == "normal" && overlaps(xs, dest.x) && overlaps(ys, dest.y) && overlaps(zs, dest.z)) {
+        throw CommandFailure("Clone regions overlap", location)
+    }
+
+    val copied = mutableListOf<Triple<BlockPos, BlockPos, SandboxBlock?>>()
+    for (x in xs) {
+        for (y in ys) {
+            for (z in zs) {
+                val pos = BlockPos(x, y, z)
+                val block = source.block(pos)
+                if (maskMode == "masked" && block == null || filter?.invoke(block, pos) == false) continue
+                copied += Triple(pos, BlockPos(dest.x + (x - xs.first), dest.y + (y - ys.first), dest.z + (z - zs.first)), block?.copyForClone())
             }
         }
     }
     val changed = mutableListOf<BlockPos>()
     val removedSources = mutableListOf<BlockPos>()
-    copied.forEach { (pos, block) ->
-        val before = world.block(pos)?.copyForClone()
-        world.setBlock(pos, block)
-        val after = world.block(pos)?.copyForClone()
-        if (!sameBlock(before, after)) changed += pos
-    }
     if (cloneMode == "move") {
-        for (x in xs) {
-            for (y in ys) {
-                for (z in zs) {
-                    val sourcePos = BlockPos(x, y, z)
-                    val before = world.block(sourcePos)?.copyForClone()
-                    world.setBlock(sourcePos, null)
-                    val after = world.block(sourcePos)?.copyForClone()
-                    if (!sameBlock(before, after)) {
-                        removedSources += sourcePos
-                        changed += sourcePos
-                    }
-                }
+        copied.forEach { (pos, _, block) ->
+            if (block != null) {
+                source.setBlock(pos, null)
+                changed += pos
+                removedSources += pos
             }
         }
     }
-    recordCloneOutput(from, to, dest, maskMode, cloneMode, copied.map { it.first }, removedSources, changed)
+    copied.forEach { (_, pos, block) ->
+        if (!sameBlock(target.block(pos), block)) changed += pos
+        target.setBlock(pos, block)
+    }
+    recordCloneOutput(from, to, dest, maskMode, cloneMode, copied.map { it.second }, removedSources, changed)
+    if (copied.isEmpty()) throw CommandFailure("No blocks matched the clone filter", location)
+}
+
+private fun checkRegionSize(xs: IntRange, ys: IntRange, zs: IntRange, location: SourceLocation?): Int {
+    var volume = 1L
+    for (axis in listOf(xs, ys, zs)) {
+        volume *= axis.last.toLong() - axis.first + 1
+        if (volume > 32768) throw SandboxException(DiagnosticCode.COMMAND_ERROR, "Block volume exceeds sandbox limit 32768", location)
+    }
+    return volume.toInt()
 }
 
 internal fun DatapackSandbox.recordCloneOutput(
@@ -168,31 +202,38 @@ internal fun DatapackSandbox.executeFill(
     val from = parseBlockPos(tokens, 1, context, location)
     val to = parseBlockPos(tokens, 4, context, location)
     val block = parseBlockArgument(tokens[7].text, location)
-    val mode = tokens.getOrNull(8)?.text ?: "replace"
-    if (mode !in setOf("replace", "keep", "destroy", "hollow", "outline")) {
-        unsupportedFeature("Unsupported fill mode '$mode'", profile.id, location)
+    val terrain = world.terrain(context.dimension)
+    val firstMode = tokens.getOrNull(8)?.text ?: "replace"
+    val filtered = firstMode == "replace" && tokens.size > 9
+    val mode = if (filtered) tokens.getOrNull(10)?.text ?: "replace" else firstMode
+    if (mode !in setOf("replace", "keep", "destroy", "hollow", "outline", "strict") ||
+        filtered &&
+        tokens.size > 10 &&
+        mode !in setOf("destroy", "hollow", "outline", "strict") ||
+        tokens.size > (if (filtered) 11 else 9)
+    ) {
+        throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid fill mode or trailing arguments", location)
     }
+    val filter = if (filtered) blockFilter(tokens[9].text, location) else null
     val xs = minOf(from.x, to.x)..maxOf(from.x, to.x)
     val ys = minOf(from.y, to.y)..maxOf(from.y, to.y)
     val zs = minOf(from.z, to.z)..maxOf(from.z, to.z)
-    val volume = xs.count() * ys.count() * zs.count()
-    if (volume > 32768) {
-        throw SandboxException(DiagnosticCode.COMMAND_ERROR, "Fill volume $volume exceeds sandbox limit 32768", location)
-    }
+    val volume = checkRegionSize(xs, ys, zs, location)
     val changed = mutableListOf<BlockPos>()
     for (x in xs) {
         for (y in ys) {
             for (z in zs) {
                 val pos = BlockPos(x, y, z)
-                val before = world.block(pos)?.copyForClone()
+                val before = terrain.block(pos)?.copyForClone()
+                if (filter?.invoke(before, pos) == false) continue
                 val boundary = x == xs.first || x == xs.last || y == ys.first || y == ys.last || z == zs.first || z == zs.last
                 when {
-                    mode == "keep" && world.block(pos) != null -> Unit
+                    mode == "keep" && terrain.block(pos) != null -> Unit
                     mode == "outline" && !boundary -> Unit
-                    mode == "hollow" && !boundary -> world.setBlock(pos, null)
-                    else -> world.setBlock(pos, block.toBlock(pos, profile, location))
+                    mode == "hollow" && !boundary -> terrain.setBlock(pos, null)
+                    else -> terrain.setBlock(pos, block.toBlock(pos, profile, location))
                 }
-                val after = world.block(pos)?.copyForClone()
+                val after = terrain.block(pos)?.copyForClone()
                 if (!sameBlock(before, after)) changed += pos
             }
         }
@@ -383,7 +424,11 @@ internal fun DatapackSandbox.executeTeamMessage(
     world.recordOutput(
         tokens[0].text,
         "chat",
-        world.players.keys.toList(),
+        world.teams.values
+            .firstOrNull { context.entity?.scoreHolder in it.members }
+            ?.members
+            ?.filter { it in world.players }
+            ?: throw CommandFailure("Sender is not on a team", location),
         "[team] <$sender> $text",
         chatCommandPayload(ResourceLocation("minecraft", "team_msg_command_incoming"), sender, text, location),
         rawText = text,
@@ -426,12 +471,31 @@ internal fun DatapackSandbox.executePlaySound(
     location: SourceLocation?,
     context: ExecutionContext,
 ) {
-    requireSize(tokens, 4, "playsound <sound> <source> <targets> [pos] [volume] [pitch] [minVolume]", location)
-    val targets = resolvePlayers(tokens[3].text, location, context).map { it.name }
-    val payload = JsonObject()
-    payload.addProperty("sound", ResourceLocation.parse(tokens[1].text).toString())
-    payload.addProperty("source", tokens[2].text)
-    world.recordOutput("playsound", "sound", targets, "${tokens[2].text}:${tokens[1].text}", payload)
+    requireSize(tokens, 2, "playsound <sound> [source] [targets] [pos] [volume] [pitch] [minVolume]", location)
+    if (tokens.size in 5..6 || tokens.size > 10) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid playsound arguments", location)
+    val source = tokens.getOrNull(2)?.text ?: "master"
+    if (source !in setOf("master", "music", "record", "weather", "block", "hostile", "neutral", "player", "ambient", "voice", "ui")) {
+        throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Unknown sound source '$source'", location)
+    }
+    val targets = resolvePlayers(tokens.getOrNull(3)?.text ?: "@s", location, context).map { it.name }
+    val pos = if (tokens.size >= 7) parsePosition(tokens, 4, context, location) else context.position
+    val volume = tokens.getOrNull(7)?.let { parseDouble(it.text, "volume", location) } ?: 1.0
+    val pitch = tokens.getOrNull(8)?.let { parseDouble(it.text, "pitch", location) } ?: 1.0
+    val min = tokens.getOrNull(9)?.let { parseDouble(it.text, "minimum volume", location) } ?: 0.0
+    if (!volume.isFinite() || volume < 0 || pitch !in 0.0..2.0 || min !in 0.0..1.0) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid sound parameters", location)
+    if (targets.isEmpty()) throw CommandFailure("No sound recipients", location)
+    val sound = ResourceLocation.parse(tokens[1].text)
+    val payload =
+        JsonObject().also {
+            it.addProperty("sound", sound.toString())
+            it.addProperty("source", source)
+            it.add("position", positionOutput(pos))
+            it.addProperty("volume", volume)
+            it.addProperty("pitch", pitch)
+            it.addProperty("minVolume", min)
+        }
+    targets.forEach { world.soundRequests.getOrPut(it) { linkedSetOf() }.add(source to sound) }
+    world.recordOutput("playsound", "sound", targets, "$source:$sound", payload)
 }
 
 internal fun DatapackSandbox.executeStopSound(
@@ -444,6 +508,12 @@ internal fun DatapackSandbox.executeStopSound(
     val payload = JsonObject()
     tokens.getOrNull(2)?.text?.let { payload.addProperty("source", it) }
     tokens.getOrNull(3)?.text?.let { payload.addProperty("sound", ResourceLocation.parse(it).toString()) }
+    val source = tokens.getOrNull(2)?.text?.takeUnless { it == "*" }
+    val sound = tokens.getOrNull(3)?.text?.let(ResourceLocation::parse)
+    targets.forEach { player ->
+        world.soundRequests[player]?.removeIf { (category, id) -> (source == null || category == source) && (sound == null || sound == id) }
+        if (world.soundRequests[player]?.isEmpty() == true) world.soundRequests.remove(player)
+    }
     world.recordOutput("stopsound", "sound", targets, "stop sound", payload)
 }
 

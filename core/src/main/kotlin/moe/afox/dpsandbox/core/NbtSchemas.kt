@@ -8,6 +8,9 @@ import java.nio.charset.StandardCharsets
 
 object NbtSchemas {
     val generatedEntityKeys = setOf("id", "UUID", "Pos", "Tags")
+    private val nonSerializableEntities263 =
+        setOf("fishing_bobber", "leash_knot", "lightning_bolt", "player")
+            .mapTo(mutableSetOf(), ResourceLocation::parse)
     private val generatedBlockEntityKeys = setOf("id", "x", "y", "z")
     private val loadedSchemas: Map<String, LoadedNbtSchemas> = loadGeneratedSchemas()
 
@@ -238,6 +241,35 @@ object NbtSchemas {
         entity: SandboxEntity,
         location: SourceLocation? = null,
     ): JsonObject = entityNbt(entity, VersionProfiles.default, location)
+
+    /** The entity NBT used by command reads and NBT predicates. */
+    internal fun liveEntityNbt(
+        entity: SandboxEntity,
+        world: SandboxWorld,
+        profile: VersionProfile,
+        location: SourceLocation? = null,
+    ): JsonObject {
+        if (profile.id != "26.3" || entity.passengers.isEmpty()) return entity.fullNbt(profile, location)
+        val byId = world.entities.associateBy { it.uuid }
+        val ancestors = mutableSetOf<String>()
+
+        fun serialize(current: SandboxEntity): JsonObject {
+            val nbt = current.fullNbt(profile, location)
+            ancestors += current.uuid
+            val riders = JsonArray()
+            for (id in current.passengers) {
+                val rider = byId[id] ?: continue
+                if (id !in ancestors && rider.vehicle == current.uuid && rider.type !in nonSerializableEntities263) {
+                    riders.add(serialize(rider))
+                }
+            }
+            ancestors -= current.uuid
+            if (riders.size() > 0) nbt.add("Passengers", riders)
+            return nbt
+        }
+
+        return serialize(entity)
+    }
 
     fun entityNbt(
         entity: SandboxEntity,
@@ -795,7 +827,14 @@ object NbtSchemas {
         val fallback = if (entity is SandboxPlayer) playerKeys else commonEntityKeys + SpecialEntitySupport.allowedKeys(schemaId)
         val loaded = schemaFor(profile)?.entitySchemas?.get(schemaId)
         val synthetic = if (entity is SandboxPlayer) setOf("Name") else emptySet()
-        return (loaded ?: fallback) + generatedEntityKeys + synthetic + SpecialEntitySupport.allowedKeys(schemaId)
+        val relationships =
+            if (profile.id == "26.3") {
+                val inherited = loadedSchemas["26.2"]?.entitySchemas?.get(schemaId).orEmpty()
+                inherited.intersect(setOf("leash", "Leash", "angry_at", "AngryAt", "Saddle", "SaddleItem")) + SpecialEntitySupport.relationshipKeys(schemaId)
+            } else {
+                emptySet()
+            }
+        return (loaded ?: fallback) + generatedEntityKeys + synthetic + SpecialEntitySupport.allowedKeys(schemaId) + relationships
     }
 
     fun schemaSummary(profile: VersionProfile): String =

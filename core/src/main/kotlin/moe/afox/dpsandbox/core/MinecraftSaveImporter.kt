@@ -89,8 +89,8 @@ object MinecraftSaveImporter {
                     val chunkNbt = region?.readChunk(chunk)
                     if (chunkNbt != null) {
                         loadedChunk = true
-                        if (options.includeBlocks) blocks += importBlocks(chunkNbt, chunk, world)
-                        if (options.includeBlockEntities) blockEntities += importBlockEntities(chunkNbt, world, profile)
+                        if (options.includeBlocks) blocks += importBlocks(chunkNbt, chunk, world.terrain(options.dimension))
+                        if (options.includeBlockEntities) blockEntities += importBlockEntities(chunkNbt, world.terrain(options.dimension), profile)
                     }
                 }
                 if (options.includeEntities) {
@@ -101,7 +101,10 @@ object MinecraftSaveImporter {
                         entities += importEntities(entityChunkNbt, world, profile, options.dimension)
                     }
                 }
-                if (loadedChunk) chunksRead += 1
+                if (loadedChunk) {
+                    world.terrain(options.dimension).importedChunks += chunk
+                    chunksRead += 1
+                }
             }
 
             return MinecraftSaveImportResult(chunksRead, blocks, blockEntities, entities)
@@ -116,7 +119,7 @@ object MinecraftSaveImporter {
     private fun importBlocks(
         chunkNbt: JsonObject,
         requestedChunk: ChunkPos,
-        world: SandboxWorld,
+        world: DimensionTerrain,
     ): Int {
         val sections = sections(chunkNbt)
         val chunkX = chunkNbt.int("xPos") ?: chunkNbt.obj("Level")?.int("xPos") ?: requestedChunk.x
@@ -171,7 +174,7 @@ object MinecraftSaveImporter {
 
     private fun importBlockEntities(
         chunkNbt: JsonObject,
-        world: SandboxWorld,
+        world: DimensionTerrain,
         profile: VersionProfile,
     ): Int {
         val blockEntities =

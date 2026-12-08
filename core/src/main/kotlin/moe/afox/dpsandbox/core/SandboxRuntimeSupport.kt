@@ -13,6 +13,7 @@ internal sealed interface DataTargetSpec {
 
     data class Block(
         val pos: BlockPos,
+        val dimension: ResourceLocation,
     ) : DataTargetSpec
 }
 

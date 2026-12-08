@@ -261,6 +261,15 @@ internal class CostEstimate(
             appendLine("  ${interval(cpu)}")
             appendLine("Allocated bytes  ${whole(allocBytes)}$allocScText")
             appendLine("  ${interval(allocation)}")
+            json.get("expert_routing")?.takeIf(JsonElement::isJsonObject)?.asJsonObject?.let { routing ->
+                val cpuExpert = routing.getAsJsonObject("cycles")
+                val allocExpert = routing.getAsJsonObject("alloc_bytes")
+                if (cpuExpert != null && allocExpert != null) {
+                    val cpuLabel = "${cpuExpert.get("expert").asString} [${cpuExpert.get("status").asString}]"
+                    val allocLabel = "${allocExpert.get("expert").asString} [${allocExpert.get("status").asString}]"
+                    appendLine("Expert routing  cycles=$cpuLabel  |  alloc_bytes=$allocLabel")
+                }
+            }
             json.get("enchant_profiles")?.takeIf(JsonElement::isJsonObject)?.asJsonObject?.let { profiles ->
                 appendLine()
                 appendLine("Enchant CPU frequency profiles (same allocation estimate)")
@@ -423,8 +432,15 @@ internal class CostEstimatorClient(
                     generateSequence(path) { it.parent }
                 }.firstOrNull { Files.isRegularFile(it.resolve("settings.gradle.kts")) && Files.isDirectory(it.resolve("cli")) } ?: cwd
         val sibling = Path.of("..", "DatapackSandbox-CostFuzzer")
-        val defaultBundle = sibling.resolve("dist/costfuzzer_v1")
-        val candidates = listOf(repoRoot.resolve(defaultBundle).normalize(), cwd.resolve(defaultBundle).normalize())
+        val unifiedBundle = sibling.resolve("dist/costfuzzer_unified_v1")
+        val legacyBundle = sibling.resolve("dist/costfuzzer_v1")
+        val candidates =
+            listOf(
+                repoRoot.resolve(unifiedBundle).normalize(),
+                cwd.resolve(unifiedBundle).normalize(),
+                repoRoot.resolve(legacyBundle).normalize(),
+                cwd.resolve(legacyBundle).normalize(),
+            )
         val directory =
             (
                 bundle ?: System.getenv("DPS_COST_BUNDLE")?.takeIf(String::isNotBlank)?.let(Path::of)

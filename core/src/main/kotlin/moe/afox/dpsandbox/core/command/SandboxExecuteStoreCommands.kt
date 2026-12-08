@@ -72,10 +72,10 @@ internal fun DatapackSandbox.bindExecuteStore(
             "block" -> {
                 requireSizeFrom(tokens, index, 8, "execute store ${tokens[index].text} block <pos> <path> <type> <scale>", location)
                 val pos = parseBlockPos(tokens, index + 2, context, location)
-                val block = world.requireBlock(pos)
 
                 fun(value: Int) {
                     val scaled = scaledStoreValue(value, tokens[index + 6].text, tokens[index + 7].text, location)
+                    val block = world.terrain(context.dimension).requireBlock(pos)
                     val updated = block.fullNbt(pos, profile, location)
                     JsonPaths.set(updated, tokens[index + 5].sourceText, scaled)
                     block.writeFullNbt(pos, profile, updated, location)

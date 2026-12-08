@@ -381,6 +381,14 @@ internal fun DatapackSandbox.executeObjectiveModify(
     tokens: List<CommandToken>,
     location: SourceLocation?,
 ) {
+    if (tokens.getOrNull(4)?.text == "numberformat") {
+        val objective = tokens[3].text
+        world.ensureObjective(objective)
+        val format = numberFormat(tokens, 5, location)
+        if (format == null) world.objectiveNumberFormats.remove(objective) else world.objectiveNumberFormats[objective] = format
+        world.recordOutput("scoreboard objectives modify", "data", text = "1", payload = format)
+        return
+    }
     requireSize(tokens, 6, "scoreboard objectives modify <objective> <displayname|rendertype|displayautoupdate> <value>", location)
     val objective = tokens[3].text
     world.ensureObjective(objective)
@@ -479,6 +487,16 @@ internal fun DatapackSandbox.recordObjectiveList() {
     world.recordOutput("scoreboard objectives list", "data", text = text, payload = payload)
 }
 
+private fun numberFormat(tokens: List<CommandToken>, index: Int, location: SourceLocation?): JsonObject? {
+    val kind = tokens.getOrNull(index)?.text ?: return null
+    val size = if (kind == "blank") 1 else 2
+    if (kind !in setOf("blank", "styled", "fixed") || tokens.size != index + size) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid score number format", location)
+    return JsonObject().also {
+        it.addProperty("type", kind)
+        if (size == 2) it.add(if (kind == "fixed") "value" else "style", JsonValues.parse(tokens[index + 1].sourceText, location))
+    }
+}
+
 internal fun DatapackSandbox.executePlayers(
     tokens: List<CommandToken>,
     location: SourceLocation?,
@@ -486,6 +504,29 @@ internal fun DatapackSandbox.executePlayers(
 ): Int? {
     requireSize(tokens, 3, "scoreboard players <set|add|remove|get|operation> ...", location)
     when (tokens[2].text) {
+        "display" -> {
+            requireSize(tokens, 6, "scoreboard players display <name|numberformat> <targets> <objective> ...", location)
+            val objective = tokens[5].text
+            world.ensureObjective(objective)
+            val field = tokens[3].text
+            val value =
+                when (field) {
+                    "numberformat" -> numberFormat(tokens, 6, location)
+                    "name" -> tokens.getOrNull(6)?.let { JsonValues.parse(it.sourceText, location) }
+                    else -> throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid player display property", location)
+                }
+            val targets = scoreTargets(tokens[4].text, context, location)
+            for (target in targets) {
+                val key = ScoreKey(target, objective)
+                if (key !in world.scores && value == null) continue
+                world.scores.putIfAbsent(key, 0)
+                val detail = world.scoreDisplayDetails.getOrPut(key) { JsonObject() }
+                if (value == null) detail.remove(field) else detail.add(field, value.deepCopy())
+                if (detail.isEmpty) world.scoreDisplayDetails.remove(key)
+            }
+            world.recordOutput("scoreboard players display $field", "data", targets, targets.size.toString(), value)
+            return targets.size
+        }
         "set", "add", "remove" -> {
             requireSize(tokens, 6, "scoreboard players ${tokens[2].text} <target> <objective> <value>", location)
             val value = parseInt(tokens[5].text, "score value", location)
@@ -526,7 +567,10 @@ internal fun DatapackSandbox.executePlayers(
             val objective = tokens.getOrNull(4)?.text
             world.scores.keys
                 .filter { it.target in targets && (objective == null || it.objective == objective) }
-                .forEach { world.scores.remove(it) }
+                .forEach {
+                    world.scores.remove(it)
+                    world.scoreDisplayDetails.remove(it)
+                }
         }
         "list" -> {
             val target = tokens.getOrNull(3)?.text
@@ -692,12 +736,25 @@ internal fun DatapackSandbox.executeBossbar(
 internal fun DatapackSandbox.executeGamerule(
     tokens: List<CommandToken>,
     location: SourceLocation?,
-) {
+): Int {
     requireSize(tokens, 2, "gamerule <rule> [value]", location)
-    val rule = tokens[1].text
+    val rule = if (profile.id == "26.3") tokens[1].text.removePrefix("minecraft:") else tokens[1].text
+    val definition =
+        if (profile.id == "26.3") {
+            moe.afox.dpsandbox.core.gameRules263[rule]
+                ?: throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Unknown game rule '$rule'", location)
+        } else {
+            null
+        }
+    if (tokens.size > 3) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Unexpected gamerule arguments", location)
     if (tokens.size >= 3) {
         val before = world.gamerules[rule]
         val value = tokens[2].text
+        if (definition != null) {
+            val range = definition.range
+            val valid = if (range == null) value in setOf("true", "false") else value.toIntOrNull()?.let { it in range } == true
+            if (!valid) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid value '$value' for game rule '$rule'", location)
+        }
         world.gamerules[rule] = value
         world.recordOutput(
             "gamerule set",
@@ -713,7 +770,7 @@ internal fun DatapackSandbox.executeGamerule(
                 },
         )
     } else {
-        val value = world.gamerules[rule]
+        val value = world.gamerules[rule] ?: definition?.default
         world.recordOutput(
             "gamerule",
             "data",
@@ -726,6 +783,8 @@ internal fun DatapackSandbox.executeGamerule(
                 },
         )
     }
+    val value = world.gamerules[rule] ?: definition?.default
+    return value?.toIntOrNull() ?: if (value == "false") 0 else 1
 }
 
 internal fun DatapackSandbox.executeTime(
@@ -744,7 +803,7 @@ internal fun DatapackSandbox.executeTime(
         "add" -> {
             requireSize(tokens, 3, "time add <time>", location)
             val before = world.dayTime
-            world.addDayTime(parseLong(tokens[2].text, "time delta", location))
+            world.addDayTime(parseTime(tokens[2].text, location))
             recordTimeMutationOutput("time add", tokens[2].text, before)
         }
         "query" -> {
@@ -754,7 +813,8 @@ internal fun DatapackSandbox.executeTime(
                 when (query) {
                     "daytime" -> world.dayTime
                     "gametime" -> world.gameTime
-                    "day" -> world.gameTime / 24000
+                    "day" -> world.clockTicks / 24000
+                    "time" -> world.clockTicks
                     else -> unsupportedFeature("Unsupported time query '$query'", profile.id, location)
                 }
             world.recordOutput(
@@ -800,8 +860,9 @@ internal fun DatapackSandbox.executeWeather(
     if (weather !in setOf("clear", "rain", "thunder")) {
         unsupportedFeature("Unsupported weather '${tokens[1].text}'", profile.id, location)
     }
+    val duration = tokens.getOrNull(2)?.text?.let { parseTime(it, location).toInt() } ?: 0
     world.weather = weather
-    world.weatherDuration = tokens.getOrNull(2)?.text?.let { parseInt(it, "weather duration", location) } ?: 0
+    world.weatherDuration = duration
     world.recordOutput(
         "weather",
         "data",
@@ -825,10 +886,17 @@ internal fun DatapackSandbox.executeRandom(
         "value", "roll" -> {
             requireSize(tokens, 3, "random ${tokens[1].text} <range> [sequence]", location)
             val (min, max) = parseIntRange(tokens[2].text, location)
-            val sequence = tokens.getOrNull(3)?.text ?: "default"
+            val sequence = tokens.getOrNull(3)?.text?.let { if (profile.id == "26.3") ResourceLocation.parse(it).toString() else it } ?: "default"
             val stateBefore = world.randomSequences.getOrPut(sequence) { randomSequenceSeed(sequence) }
             val random = Random(stateBefore)
-            val value = if (max <= min) min else random.nextInt(min, max + 1)
+            val value =
+                if (max <= min) {
+                    min
+                } else if (max == Int.MAX_VALUE) {
+                    random.nextLong(min.toLong(), max.toLong() + 1).toInt()
+                } else {
+                    random.nextInt(min, max + 1)
+                }
             val stateAfter = random.nextLong()
             world.randomSequences[sequence] = stateAfter
             world.recordOutput(
@@ -852,10 +920,21 @@ internal fun DatapackSandbox.executeRandom(
             )
         }
         "reset" -> {
-            tokens.getOrNull(2)?.text?.let { sequence ->
+            requireSize(tokens, if (profile.id == "26.3") 3 else 2, "random reset <sequence|*>", location)
+            if (tokens.size > 6) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Unexpected random reset arguments", location)
+            val salt = tokens.getOrNull(3)?.let { parseInt(it.text, "random seed", location).toLong() }
+            val includeWorld = tokens.getOrNull(4)?.let { parseBoolean(it.text, "includeWorldSeed", location) } ?: true
+            val includeId = tokens.getOrNull(5)?.let { parseBoolean(it.text, "includeSequenceId", location) } ?: true
+            tokens.getOrNull(2)?.text?.takeUnless { it == "*" }?.let { raw ->
+                val sequence = if (profile.id == "26.3") ResourceLocation.parse(raw).toString() else raw
                 val before = world.randomSequences[sequence]
-                val explicitSeed = tokens.getOrNull(3)?.let { parseLong(it.text, "random seed", location) }
-                val seed = explicitSeed ?: randomSequenceSeed(sequence)
+                val explicitSeed = salt
+                val seed =
+                    if (profile.id != "26.3" && tokens.size < 5) {
+                        explicitSeed ?: randomSequenceSeed(sequence)
+                    } else {
+                        sequenceSeed(sequence, salt ?: world.sequenceSalt, includeWorld, includeId)
+                    }
                 world.randomSequences[sequence] = seed
                 world.recordOutput(
                     "random reset",
@@ -875,6 +954,9 @@ internal fun DatapackSandbox.executeRandom(
                         },
                 )
             } ?: run {
+                world.sequenceSalt = salt ?: 0
+                world.sequenceIncludesWorld = includeWorld
+                world.sequenceIncludesId = includeId
                 val sequences = world.randomSequences.keys.sorted()
                 world.randomSequences.clear()
                 world.recordOutput(
@@ -894,7 +976,15 @@ internal fun DatapackSandbox.executeRandom(
     }
 }
 
-internal fun DatapackSandbox.randomSequenceSeed(sequence: String): Long = world.seed xor world.gameTime xor sequence.hashCode().toLong()
+private fun DatapackSandbox.sequenceSeed(id: String, salt: Long, includeWorld: Boolean, includeId: Boolean): Long =
+    salt xor (if (includeWorld) world.seed else 0L) xor (if (includeId) id.hashCode().toLong() else 0L)
+
+internal fun DatapackSandbox.randomSequenceSeed(sequence: String): Long =
+    if (profile.id == "26.3") {
+        sequenceSeed(sequence, world.sequenceSalt, world.sequenceIncludesWorld, world.sequenceIncludesId)
+    } else {
+        world.seed xor world.gameTime xor sequence.hashCode().toLong()
+    }
 
 internal fun DatapackSandbox.executeScoreOperation(
     tokens: List<CommandToken>,

@@ -50,5 +50,6 @@ internal fun DatapackSandbox.executeList(
     if (tokens.getOrNull(1)?.text == "uuids") {
         world.players.toSortedMap().forEach { (name, player) -> payload.addProperty(name, player.uuid) }
     }
-    world.recordOutput("list", "data", text = "There are ${names.size} player(s): ${names.joinToString()}", payload = payload)
+    val entries = if (tokens.getOrNull(1)?.text == "uuids") names.map { "$it (${world.requirePlayer(it).uuid})" } else names
+    world.recordOutput("list", "data", text = "There are ${names.size} player(s): ${entries.joinToString()}", payload = payload)
 }

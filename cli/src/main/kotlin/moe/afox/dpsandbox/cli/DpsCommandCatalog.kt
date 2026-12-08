@@ -37,6 +37,7 @@ object DpsCommandCatalog {
             command("defaultgamemode", "edit world default game mode"),
             command("deop", "record a permission removal request", CommandBehaviorLevel.OBSERVED_NOOP),
             command("difficulty", "edit world difficulty"),
+            command("dialog", "record dialog show and clear events", CommandBehaviorLevel.OBSERVED_NOOP),
             command("effect", "give or clear player effects"),
             command("enchant", "write enchantment components"),
             command("execute", "run a command in a modified context"),
@@ -48,7 +49,7 @@ object DpsCommandCatalog {
             command("gamemode", "edit player game mode"),
             command("gamerule", "edit stored gamerule values"),
             command("give", "add items to players"),
-            command("item", "replace entity item slots"),
+            command("item", "replace, fill, override or modify item slots"),
             command("jfr", "record a profiling request", CommandBehaviorLevel.OBSERVED_NOOP),
             command("kick", "record a network kick request", CommandBehaviorLevel.OBSERVED_NOOP),
             command("kill", "remove entities"),
@@ -97,8 +98,12 @@ object DpsCommandCatalog {
             command("w", "record private chat output"),
             command("teammsg", "record team chat output"),
             command("tm", "record team chat output"),
-            command("playsound", "record a sound output", CommandBehaviorLevel.OBSERVED_NOOP),
-            command("stopsound", "record a stop-sound output", CommandBehaviorLevel.OBSERVED_NOOP),
+            command("playsound", "record a sound request for selected players"),
+            command("posteffect", "edit post-processing effects for selected players"),
+            command("stopsound", "clear matching sound requests"),
+            command("stopwatch", "measure elapsed time on a named stopwatch"),
+            command("swing", "record a hand swing", CommandBehaviorLevel.OBSERVED_NOOP),
+            command("version", "report the active Minecraft version"),
             command("particle", "record a visual output", CommandBehaviorLevel.OBSERVED_NOOP),
             command("place", "place modeled structure, template, jigsaw, and feature resources"),
             command("datapack", "inspect loaded datapack resources"),
@@ -115,7 +120,12 @@ object DpsCommandCatalog {
             profile.commands.roots
                 .filterNot { it in known }
                 .map(::unsupported)
-        return (scoped + inferredUnsupported).distinctBy { it.value }.sortedBy { it.value }
+        val commands = (scoped + inferredUnsupported).toMutableList()
+        if (profile.id == "26.3") {
+            commands.removeAll { it.value == "reload" }
+            commands += command("reload", "reload enabled packs")
+        }
+        return commands.distinctBy { it.value }.sortedBy { it.value }
     }
 
     fun rootNames(profile: VersionProfile = VersionProfiles.default): Set<String> = rootCommands(profile).mapTo(sortedSetOf()) { it.value }

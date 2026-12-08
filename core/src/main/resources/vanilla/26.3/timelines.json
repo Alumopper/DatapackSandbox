@@ -1,0 +1,41 @@
+{
+  "minecraft:day": {
+    "time_markers": {
+      "minecraft:day": {
+        "show_in_commands": true,
+        "ticks": 1000
+      },
+      "minecraft:midnight": {
+        "show_in_commands": true,
+        "ticks": 18000
+      },
+      "minecraft:night": {
+        "show_in_commands": true,
+        "ticks": 13000
+      },
+      "minecraft:noon": {
+        "show_in_commands": true,
+        "ticks": 6000
+      },
+      "minecraft:roll_village_siege": 18000,
+      "minecraft:wake_up_from_sleep": 0
+    },
+    "period_ticks": 24000,
+    "clock": "minecraft:overworld"
+  },
+  "minecraft:early_game": {
+    "time_markers": null,
+    "period_ticks": null,
+    "clock": "minecraft:overworld"
+  },
+  "minecraft:moon": {
+    "time_markers": null,
+    "period_ticks": 192000,
+    "clock": "minecraft:overworld"
+  },
+  "minecraft:villager_schedule": {
+    "time_markers": null,
+    "period_ticks": 24000,
+    "clock": "minecraft:overworld"
+  }
+}

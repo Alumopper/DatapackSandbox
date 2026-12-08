@@ -12,6 +12,8 @@ import moe.afox.dpsandbox.core.command.executeAdvancement
 import moe.afox.dpsandbox.core.command.executeAttribute
 import moe.afox.dpsandbox.core.command.executeBossbar
 import moe.afox.dpsandbox.core.command.executeClear
+import moe.afox.dpsandbox.core.command.executeClientCommand
+import moe.afox.dpsandbox.core.command.executeClock
 import moe.afox.dpsandbox.core.command.executeClone
 import moe.afox.dpsandbox.core.command.executeCompute
 import moe.afox.dpsandbox.core.command.executeData
@@ -48,6 +50,7 @@ import moe.afox.dpsandbox.core.command.executeSetWorldSpawn
 import moe.afox.dpsandbox.core.command.executeSpawnPoint
 import moe.afox.dpsandbox.core.command.executeStop
 import moe.afox.dpsandbox.core.command.executeStopSound
+import moe.afox.dpsandbox.core.command.executeStopwatch
 import moe.afox.dpsandbox.core.command.executeSummon
 import moe.afox.dpsandbox.core.command.executeTag
 import moe.afox.dpsandbox.core.command.executeTeam
@@ -63,6 +66,7 @@ import moe.afox.dpsandbox.core.command.executeWeather
 import moe.afox.dpsandbox.core.command.executeWorldBorder
 import moe.afox.dpsandbox.core.command.parseDataTarget
 import moe.afox.dpsandbox.core.command.resolveFunctionTag
+import moe.afox.dpsandbox.core.command.spreadOnTerrain
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
@@ -184,7 +188,7 @@ class DatapackSandbox(
     /** Active Minecraft version profile used for resource layout, command roots, and NBT validation. */
     val profile: VersionProfile,
     /** Loaded datapack resources. */
-    val datapack: Datapack,
+    datapack: Datapack,
     /** Mutable in-memory world state used by this runtime. */
     val world: SandboxWorld = SandboxWorld(),
     /** Policy for recognized but unimplemented vanilla commands. */
@@ -192,11 +196,17 @@ class DatapackSandbox(
     /** Execution safety limits used to stop runaway tests. */
     val limits: SandboxLimits = SandboxLimits(),
 ) {
+    var datapack = datapack
+        private set
+    private var packSelection = PackSelection(datapack)
+
     /** Predicate evaluator bound to the loaded datapack. */
-    val predicates = PredicateEngine(datapack, profile)
+    var predicates = PredicateEngine(datapack, profile)
+        private set
 
     /** Loot table evaluator bound to the loaded datapack and version registry view. */
-    val loot = LootEngine(datapack, profile.registryView, profile)
+    var loot = LootEngine(datapack, profile.registryView, profile)
+        private set
 
     /** Advancement runtime bound to this sandbox world. */
     val advancements = AdvancementRuntime(this)
@@ -213,14 +223,31 @@ class DatapackSandbox(
 
     /** Installed by a debugger before starting execution; callbacks run on the world owner. */
     var executionObserver: SandboxExecutionObserver? = null
-    private val coverageTracker = DatapackCoverageTracker(datapack)
+    private var coverageTracker = DatapackCoverageTracker(datapack)
     private val placementCommands = SandboxPlacementCommands(this)
-    private val itemCommands = SandboxItemCommands(this)
+    internal val itemCommands = SandboxItemCommands(this)
     private val checkpoints = linkedMapOf<String, SandboxWorld>()
     private val commandTokenCache = linkedMapOf<String, List<CommandToken>>()
     private val checkpointNamePattern = Regex("[A-Za-z0-9._-]{1,64}")
 
     init {
+        registerClocks()
+        recordDatapackLoadWarnings()
+    }
+
+    private fun registerClocks() {
+        if (profile.id != "26.3") return
+        for (id in datapack.rawResources["world_clock"].orEmpty().keys + ResourceLocation.parse("the_end")) {
+            world.clocks.putIfAbsent(id, WorldClock())
+        }
+    }
+
+    internal fun installResources(resources: Datapack) {
+        datapack = resources
+        registerClocks()
+        predicates = PredicateEngine(resources, profile)
+        loot = LootEngine(resources, profile.registryView, profile)
+        coverageTracker = DatapackCoverageTracker(resources)
         recordDatapackLoadWarnings()
     }
 
@@ -301,6 +328,10 @@ class DatapackSandbox(
             repeat(count) {
                 checkExecutionCancellation()
                 world.advanceTick()
+                if (packSelection.loadPending) {
+                    packSelection.loadPending = false
+                    runLoad()
+                }
                 runDueScheduledFunctions()
                 datapack.tickFunctions.forEach { runFunction(it) }
                 world.players.values.forEach { player ->
@@ -517,7 +548,10 @@ class DatapackSandbox(
             world = world.checkpointCopy(),
             unsupportedFeatureMode = unsupportedFeatureMode,
             limits = limits,
-        ).also { it.validationOnly = true }
+        ).also {
+            it.validationOnly = true
+            it.packSelection = packSelection.copy()
+        }
 
     private fun checkCommandInPlace(
         command: String,
@@ -771,9 +805,9 @@ class DatapackSandbox(
             "recipe_unlocked" -> event.recipe?.let { player.recipes += it }
             "placed_block", "block_placed" ->
                 if (event.block != null && event.blockPos != null) {
-                    world.setBlock(event.blockPos, SandboxBlock(event.block))
+                    world.terrain(player.dimension).setBlock(event.blockPos, SandboxBlock(event.block))
                 }
-            "block_broken", "broken_block", "broke_block" -> event.blockPos?.let { world.setBlock(it, null) }
+            "block_broken", "broken_block", "broke_block" -> event.blockPos?.let { world.terrain(player.dimension).setBlock(it, null) }
         }
     }
 
@@ -927,7 +961,7 @@ class DatapackSandbox(
                 "clear" -> executeClear(tokens, location, context)
                 "clone" -> executeClone(tokens, location, context)
                 "damage" -> executeDamage(tokens, location, context)
-                "datapack" -> executeDatapack(tokens, location)
+                "datapack" -> if (profile.id == "26.3" && tokens.getOrNull(1)?.text != "list") numericResult = packSelection.execute(this, tokens, location) else executeDatapack(tokens, location)
                 "debug", "jfr", "perf" -> executeProfilingNoop(tokens, location)
                 "defaultgamemode" -> executeDefaultGameMode(tokens, location)
                 "difficulty" -> executeDifficulty(tokens, location)
@@ -943,7 +977,7 @@ class DatapackSandbox(
                 "fillbiome" -> executeFillBiome(tokens, location, context)
                 "forceload" -> executeForceload(tokens, location, context)
                 "tag" -> executeTag(tokens, location, context)
-                "gamerule" -> executeGamerule(tokens, location)
+                "gamerule" -> numericResult = executeGamerule(tokens, location)
                 "gamemode" -> executeGameMode(tokens, location, context)
                 "give" -> executeGive(tokens, location, context)
                 "help" -> executeHelp(tokens, location)
@@ -951,34 +985,36 @@ class DatapackSandbox(
                 "summon" -> executeSummon(command, tokens, location, context)
                 "kill" -> executeKill(tokens, location, context)
                 "list" -> executeList(tokens, location)
-                "locate" -> executeLocate(tokens, location)
+                "locate" -> numericResult = executeLocate(tokens, location, context)
                 "place" -> executePlace(tokens, location, context)
-                "loot" -> executeLoot(tokens, location, context)
+                "loot" -> numericResult = executeLoot(tokens, location, context)
                 "tp", "teleport" -> executeTeleport(tokens, location, context)
                 "publish" -> executePublish(tokens, location)
-                "reload" -> executeReload(tokens, location)
+                "reload" -> if (profile.id == "26.3") numericResult = packSelection.execute(this, tokens, location) else executeReload(tokens, location)
                 "setblock" -> executeSetBlock(tokens, location, context)
                 "fill" -> executeFill(tokens, location, context)
                 "random" -> executeRandom(tokens, location)
                 "recipe" -> executeRecipe(tokens, location, context)
                 "ride" -> executeRide(tokens, location, context)
                 "rotate" -> executeRotate(tokens, location, context)
-                "schedule" -> executeSchedule(tokens, location)
+                "schedule" -> numericResult = executeSchedule(tokens, location)
                 "save-all", "save-off", "save-on" -> executeSaveLifecycleNoop(tokens, location)
                 "seed" -> executeSeed(tokens, location)
                 "setidletimeout" -> executeSetIdleTimeout(tokens, location)
                 "setworldspawn" -> executeSetWorldSpawn(tokens, location, context)
                 "spawnpoint" -> executeSpawnPoint(tokens, location, context)
                 "spectate" -> executeSpectate(tokens, location, context)
-                "spreadplayers" -> executeSpreadPlayers(tokens, location, context)
+                "spreadplayers" -> if (profile.id == "26.3") spreadOnTerrain(tokens, context, location) else executeSpreadPlayers(tokens, location, context)
                 "stop" -> executeStop(tokens, location)
-                "team" -> executeTeam(command, tokens, location)
-                "time" -> executeTime(tokens, location)
+                "team" -> executeTeam(command, tokens, location, context)
+                "time" -> if (profile.id == "26.3") numericResult = executeClock(tokens, context, location) else executeTime(tokens, location)
+                "stopwatch" -> if (profile.commands.hasRoot("stopwatch")) numericResult = executeStopwatch(tokens, location) else handleUnknownCommand("stopwatch", command, location)
+                "posteffect", "swing", "dialog", "version" -> if (profile.commands.hasRoot(tokens[0].text)) numericResult = executeClientCommand(tokens, context, location) else handleUnknownCommand(tokens[0].text, command, location)
                 "tick" -> executeTick(tokens, location)
                 "trigger" -> executeTrigger(tokens, location, context)
                 "weather" -> executeWeather(tokens, location)
                 "worldborder" -> executeWorldBorder(tokens, location)
-                "advancement" -> executeAdvancement(tokens, location)
+                "advancement" -> numericResult = executeAdvancement(tokens, location, context)
                 "tellraw" -> executeTellraw(command, tokens, location, context)
                 "title" -> executeTitle(command, tokens, location, context)
                 "say" -> executeSay(command, tokens, location, context)
@@ -1188,7 +1224,7 @@ class DatapackSandbox(
         tokens: List<CommandToken>,
         location: SourceLocation?,
         context: ExecutionContext,
-    ) {
+    ): Int? {
         requireSize(tokens, 2, "loot <give|insert|spawn|replace> ...", location)
         when (tokens[1].text) {
             "give" -> {
@@ -1205,7 +1241,7 @@ class DatapackSandbox(
                 requireSize(tokens, 7, "loot insert <pos> loot <table>", location)
                 val pos = parseBlockPos(tokens, 2, context, location)
                 val items = parseLootSource(tokens, 5, context, location)
-                insertLootIntoBlock(pos, items, location)
+                insertLootIntoBlock(pos, items, location, context.dimension)
                 recordLootOutput("loot insert", "block", listOf(pos.toString()), items)
             }
             "spawn" -> {
@@ -1224,9 +1260,10 @@ class DatapackSandbox(
                     },
                 )
             }
-            "replace" -> executeLootReplace(tokens, location, context)
+            "replace" -> return executeLootReplace(tokens, location, context)
             else -> unsupportedFeature("Unsupported loot target '${tokens[1].text}'", profile.id, location)
         }
+        return null
     }
 
     private fun recordLootOutput(
@@ -1375,16 +1412,39 @@ class DatapackSandbox(
     private fun executeLocate(
         tokens: List<CommandToken>,
         location: SourceLocation?,
-    ) {
+        context: ExecutionContext,
+    ): Int {
         requireSize(tokens, 3, "locate <biome|structure|poi> <id>", location)
         if (tokens[1].text !in setOf("biome", "structure", "poi")) {
             unsupportedFeature("Unsupported locate type '${tokens[1].text}'", profile.id, location)
         }
         val payload = JsonObject()
         payload.addProperty("type", tokens[1].text)
-        payload.addProperty("id", ResourceLocation.parse(tokens[2].text).toString())
+        val raw = tokens[2].text
+        val id = ResourceLocation.parse(raw.removePrefix("#"))
+        payload.addProperty("id", raw)
+        if (tokens[1].text == "biome") {
+            val origin = context.position
+
+            fun distance(pos: BlockPos) = Math.hypot(Math.hypot(pos.x - origin.x, pos.z - origin.z), pos.y - origin.y)
+            val closest =
+                world
+                    .terrain(context.dimension)
+                    .biomes
+                    .filterValues { if (raw.startsWith('#')) tagContains("worldgen/biome", id, it) else it == id }
+                    .keys
+                    .minByOrNull(::distance)
+            if (closest != null) {
+                payload.addProperty("found", true)
+                payload.add("position", blockPosOutput(closest))
+                world.recordOutput("locate", "data", text = closest.toString(), payload = payload)
+                return distance(closest).toInt()
+            }
+        }
         payload.addProperty("found", false)
         world.recordOutput("locate", "data", text = "No ${tokens[1].text} result in sandbox void world", payload = payload)
+        if (profile.id == "26.3") throw CommandFailure("No matching ${tokens[1].text} in the sandbox world", location)
+        return 0
     }
 
     private fun executePlace(
@@ -1454,7 +1514,7 @@ class DatapackSandbox(
         tokens: List<CommandToken>,
         location: SourceLocation?,
         context: ExecutionContext,
-    ) {
+    ): Int? {
         requireSize(tokens, 3, "loot replace <entity|block> ...", location)
         when (tokens[2].text) {
             "entity" -> {
@@ -1482,10 +1542,37 @@ class DatapackSandbox(
                 requireSize(tokens, 9, "loot replace block <pos> <slot> [count] loot <table>", location)
                 val pos = parseBlockPos(tokens, 3, context, location)
                 val slot = inventorySlot(tokens[6].text)
+                if (profile.id == "26.3") {
+                    val count = tokens[7].text.toIntOrNull()
+                    if (count != null && count < 0) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Loot replace count must be nonnegative", location)
+                    val items = parseLootSource(tokens, if (count == null) 7 else 8, context, location)
+                    val capacity =
+                        world
+                            .terrain(context.dimension)
+                            .block(pos)
+                            ?.id
+                            ?.let(itemCommands::blockSlotCapacity) ?: 0
+                    if (slot !in 0 until capacity) throw CommandFailure("No writable destination slot at $pos", location)
+                    val written = minOf(count ?: items.size, capacity - slot)
+                    for (offset in 0 until written) {
+                        replaceBlockItem(pos, slot + offset, items.getOrNull(offset), location, context.dimension)
+                    }
+                    recordLootOutput(
+                        "loot replace",
+                        "block",
+                        listOf(pos.toString()),
+                        items.take(written),
+                        JsonObject().also { payload ->
+                            payload.addProperty("slot", tokens[6].text)
+                            payload.addProperty("count", count ?: items.size)
+                        },
+                    )
+                    return written
+                }
                 val sourceIndex = if (tokens[7].text == "loot") 7 else 8
                 val count = if (sourceIndex == 8) parseInt(tokens[7].text, "loot replace count", location) else 1
                 val item = parseLootSource(tokens, sourceIndex, context, location).take(count.coerceAtLeast(0)).firstOrNull()
-                replaceBlockItem(pos, slot, item, location)
+                replaceBlockItem(pos, slot, item, location, context.dimension)
                 recordLootOutput(
                     "loot replace",
                     "block",
@@ -1499,6 +1586,7 @@ class DatapackSandbox(
             }
             else -> unsupportedFeature("Unsupported loot replace target '${tokens[2].text}'", profile.id, location)
         }
+        return null
     }
 
     private fun parseLootSource(
@@ -1528,7 +1616,7 @@ class DatapackSandbox(
             "mine" -> {
                 requireSizeFrom(tokens, index, 4, "loot source mine <pos> [tool]", location)
                 val pos = parseBlockPos(tokens, index + 1, context, location)
-                val block = world.block(pos) ?: return emptyList()
+                val block = world.terrain(context.dimension).block(pos) ?: return emptyList()
                 val tool = tokens.getOrNull(index + 4)?.text?.let { lootTool(it, location) }
                 val table =
                     block.nbt
@@ -1587,7 +1675,7 @@ class DatapackSandbox(
                 requireSizeFrom(tokens, index, 5, "loot source block <table> <pos> [tool]", location)
                 val table = ResourceLocation.parse(tokens[index + 1].text)
                 val pos = parseBlockPos(tokens, index + 2, context, location)
-                val block = world.block(pos) ?: return emptyList()
+                val block = world.terrain(context.dimension).block(pos) ?: return emptyList()
                 val tool = tokens.getOrNull(index + 5)?.text?.let { lootTool(it, location) }
                 generateLootItems(
                     table,
@@ -1661,8 +1749,9 @@ class DatapackSandbox(
         pos: BlockPos,
         items: List<ItemStack>,
         location: SourceLocation?,
+        dimension: ResourceLocation,
     ) {
-        val block = world.requireBlock(pos)
+        val block = world.terrain(dimension).requireBlock(pos)
         val updated = block.fullNbt(pos, profile, location)
         val itemsArray = updated.getAsJsonArray("Items") ?: JsonArray().also { updated.add("Items", it) }
         var nextSlot = itemsArray.size()
@@ -1679,8 +1768,9 @@ class DatapackSandbox(
         slot: Int,
         item: ItemStack?,
         location: SourceLocation?,
+        dimension: ResourceLocation,
     ) {
-        val block = world.requireBlock(pos)
+        val block = world.terrain(dimension).requireBlock(pos)
         val updated = block.fullNbt(pos, profile, location)
         val itemsArray = updated.getAsJsonArray("Items") ?: JsonArray().also { updated.add("Items", it) }
         val iterator = itemsArray.iterator()
@@ -1730,10 +1820,14 @@ class DatapackSandbox(
                 }
                 val summary = datapack.resourceSummary()
                 val packs =
-                    datapack.resourceIndex
-                        .map { it.pack }
-                        .distinct()
-                        .sorted()
+                    if (profile.id == "26.3") {
+                        packSelection.names(filter)
+                    } else {
+                        datapack.resourceIndex
+                            .map { it.pack }
+                            .distinct()
+                            .sorted()
+                    }
                 val payload = JsonObject()
                 payload.addProperty("filter", filter)
                 payload.addProperty("packCount", packs.size)
@@ -1761,7 +1855,7 @@ class DatapackSandbox(
                     "missingReferences",
                     JsonArray().also { references -> summary.missingReferences.forEach { references.add(it.toMissingReferencePayload()) } },
                 )
-                world.recordOutput("datapack list", "data", text = "Loaded datapack resources", payload = payload)
+                world.recordOutput("datapack list", "data", text = if (profile.id == "26.3") packs.joinToString() else "Loaded datapack resources", payload = payload)
             }
             "enable", "disable" -> {
                 requireSize(tokens, 3, "datapack ${tokens[1].text} <name>", location)
@@ -1835,13 +1929,14 @@ class DatapackSandbox(
         location: SourceLocation?,
         context: ExecutionContext,
     ) {
+        val forcedChunks = world.terrain(context.dimension).forcedChunks
         requireSize(tokens, 2, "forceload <add|remove|query> ...", location)
         when (tokens[1].text) {
             "add", "remove" -> {
                 if (tokens[1].text == "remove" && tokens.getOrNull(2)?.text == "all") {
-                    val removed = world.forcedChunks.sorted()
-                    world.forcedChunks.clear()
-                    recordForceloadMutationOutput("remove all", removed, removed.size)
+                    val removed = forcedChunks.sorted()
+                    forcedChunks.clear()
+                    recordForceloadMutationOutput("remove all", removed, removed.size, forcedChunks.size)
                     return
                 }
                 requireSize(tokens, 4, "forceload ${tokens[1].text} <from> [to]", location)
@@ -1852,19 +1947,19 @@ class DatapackSandbox(
                 chunks.forEach { chunk ->
                     val didChange =
                         if (tokens[1].text == "add") {
-                            world.forcedChunks.add(chunk)
+                            forcedChunks.add(chunk)
                         } else {
-                            world.forcedChunks.remove(chunk)
+                            forcedChunks.remove(chunk)
                         }
                     if (didChange) changed += 1
                 }
-                recordForceloadMutationOutput(tokens[1].text, chunks, changed)
+                recordForceloadMutationOutput(tokens[1].text, chunks, changed, forcedChunks.size)
             }
             "query" -> {
                 if (tokens.size > 2) {
                     val pos = parseColumnPos(tokens, 2, context.position, location)
                     val chunk = ChunkPos(Math.floorDiv(pos.x, 16), Math.floorDiv(pos.z, 16))
-                    val forced = chunk in world.forcedChunks
+                    val forced = chunk in forcedChunks
                     world.recordOutput(
                         "forceload query",
                         "data",
@@ -1886,12 +1981,12 @@ class DatapackSandbox(
                                     },
                                 )
                                 payload.addProperty("forced", forced)
-                                payload.addProperty("forcedCount", world.forcedChunks.size)
+                                payload.addProperty("forcedCount", forcedChunks.size)
                             },
                     )
                 } else {
                     val payload = JsonArray()
-                    world.forcedChunks.sorted().forEach { chunk ->
+                    forcedChunks.sorted().forEach { chunk ->
                         payload.add(
                             JsonObject().also {
                                 it.addProperty("x", chunk.x)
@@ -1902,7 +1997,7 @@ class DatapackSandbox(
                     world.recordOutput(
                         "forceload query",
                         "data",
-                        text = world.forcedChunks.sorted().joinToString { "${it.x},${it.z}" },
+                        text = forcedChunks.sorted().joinToString { "${it.x},${it.z}" },
                         payload = payload,
                     )
                 }
@@ -1915,6 +2010,7 @@ class DatapackSandbox(
         action: String,
         chunks: List<ChunkPos>,
         changed: Int,
+        forcedCount: Int,
     ) {
         world.recordOutput(
             "forceload $action",
@@ -1925,7 +2021,7 @@ class DatapackSandbox(
                 JsonObject().also { payload ->
                     payload.addProperty("action", action)
                     payload.addProperty("changed", changed)
-                    payload.addProperty("forcedCount", world.forcedChunks.size)
+                    payload.addProperty("forcedCount", forcedCount)
                     payload.add(
                         "chunks",
                         JsonArray().also { array ->
@@ -1952,21 +2048,29 @@ class DatapackSandbox(
         val from = parseBlockPos(tokens, 1, context, location)
         val to = parseBlockPos(tokens, 4, context, location)
         val biome = ResourceLocation.parse(tokens[7].text)
-        val filter = if (tokens.getOrNull(8)?.text == "replace") tokens.getOrNull(9)?.text?.let(ResourceLocation::parse) else null
-        val xs = minOf(from.x, to.x)..maxOf(from.x, to.x)
-        val ys = minOf(from.y, to.y)..maxOf(from.y, to.y)
-        val zs = minOf(from.z, to.z)..maxOf(from.z, to.z)
-        val volume = xs.count() * ys.count() * zs.count()
-        if (volume > 32768) {
-            throw SandboxException(DiagnosticCode.COMMAND_ERROR, "Fillbiome volume $volume exceeds sandbox limit 32768", location)
+        if (tokens.size != 8 && (tokens.size != 10 || tokens[8].text != "replace")) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid fillbiome filter", location)
+        val filter = tokens.getOrNull(9)?.text
+        val filterId = filter?.let { ResourceLocation.parse(it.removePrefix("#")) }
+        val step = if (profile.id == "26.3") 4 else 1
+        val start = if (step == 4) biomeCell(from) else from
+        val end = if (step == 4) biomeCell(to) else to
+        val xs = minOf(start.x, end.x)..maxOf(start.x, end.x) step step
+        val ys = minOf(start.y, end.y)..maxOf(start.y, end.y) step step
+        val zs = minOf(start.z, end.z)..maxOf(start.z, end.z) step step
+        var volume = 1L
+        for (axis in listOf(xs, ys, zs)) {
+            volume *= (axis.last.toLong() - axis.first) / step + 1
+            if (volume > 32768) throw SandboxException(DiagnosticCode.COMMAND_ERROR, "Fillbiome volume exceeds sandbox limit 32768", location)
         }
+        val terrain = world.terrain(context.dimension)
         val changedPositions = mutableListOf<BlockPos>()
         for (x in xs) {
             for (y in ys) {
                 for (z in zs) {
                     val pos = BlockPos(x, y, z)
-                    if (filter == null || world.biomes[pos] == filter) {
-                        world.biomes[pos] = biome
+                    val before = terrain.biomeAt(pos)
+                    if (filterId == null || before != null && (if (filter.startsWith('#')) tagContains("worldgen/biome", filterId, before) else before == filterId)) {
+                        terrain.biomes[pos] = biome
                         changedPositions += pos
                     }
                 }
@@ -1980,7 +2084,7 @@ class DatapackSandbox(
             payload =
                 JsonObject().also { payload ->
                     payload.addProperty("biome", biome.toString())
-                    filter?.let { payload.addProperty("filter", it.toString()) }
+                    filter?.let { payload.addProperty("filter", it) }
                     payload.addProperty("volume", volume)
                     payload.addProperty("changed", changedPositions.size)
                     payload.add("from", blockPosOutput(from))
@@ -2019,6 +2123,10 @@ class DatapackSandbox(
                     entity.fullNbt(profile, location).get("Health")?.asDouble
                         ?: 20.0
                 }
+            (damageContext.causingEntity ?: damageContext.directEntity)?.takeIf { amount > 0 }?.let {
+                entity.lastAttacker = it.uuid
+                entity.lastAttackTick = world.gameTime
+            }
             val afterHealth = (beforeHealth - amount).coerceAtLeast(0.0)
             damaged.add(
                 JsonObject().also { entry ->
@@ -2121,7 +2229,7 @@ class DatapackSandbox(
                     payload.add("targets", damaged)
                 },
         )
-        world.entities.removeIf { entity ->
+        world.discardEntities { entity ->
             when (entity) {
                 is SandboxPlayer -> entity.health <= 0.0
                 else -> entity.fullNbt(profile, location).get("Health")?.asDouble == 0.0
@@ -2238,24 +2346,36 @@ class DatapackSandbox(
         context: ExecutionContext,
     ) {
         requireSize(tokens, 3, "ride <target> <mount|dismount> ...", location)
+        if (profile.id == "26.3") EntitySelectors.requireSingleSelector(tokens[1].text, location)
         val riders = EntitySelectors.select(world, tokens[1].text, context, location)
+        if (tokens.size != if (tokens[2].text == "mount") 4 else 3) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid ride arguments", location)
+        val rider = riders.singleOrNull() ?: throw CommandFailure("ride requires exactly one rider", location)
         when (tokens[2].text) {
             "mount" -> {
                 requireSize(tokens, 4, "ride <target> mount <vehicle>", location)
+                if (profile.id == "26.3") EntitySelectors.requireSingleSelector(tokens[3].text, location)
                 val vehicle =
-                    EntitySelectors.select(world, tokens[3].text, context, location).firstOrNull()
-                        ?: throw SandboxException(
-                            DiagnosticCode.COMMAND_ERROR,
+                    EntitySelectors.select(world, tokens[3].text, context, location).singleOrNull()
+                        ?: throw CommandFailure(
                             "Ride vehicle '${tokens[3].text}' did not match an entity",
                             location,
                         )
-                riders.forEach { rider ->
-                    rider.vehicle = vehicle.uuid
-                    vehicle.passengers += rider.uuid
+                if (vehicle is SandboxPlayer || rider.dimension != vehicle.dimension || rider.vehicle != null) {
+                    throw CommandFailure("Invalid mount or rider already mounted", location)
                 }
+                val visited = mutableSetOf(rider.uuid)
+                var ancestor: SandboxEntity? = vehicle
+                while (ancestor != null) {
+                    if (!visited.add(ancestor.uuid)) throw CommandFailure("Mount would create a cycle", location)
+                    val parent = ancestor.vehicle ?: break
+                    ancestor = world.entities.firstOrNull { it.uuid == parent }
+                }
+                rider.vehicle = vehicle.uuid
+                vehicle.passengers += rider.uuid
                 recordRideMountOutput(riders, vehicle)
             }
             "dismount" -> {
+                if (rider.vehicle == null) throw CommandFailure("Rider is not mounted", location)
                 val previousVehicles = riders.map { rider -> rider to rider.vehicle }
                 riders.forEach { rider ->
                     world.entities
@@ -2565,8 +2685,11 @@ class DatapackSandbox(
     private fun runDueScheduledFunctions() {
         world
             .takeScheduledFunctionsDueBy(world.gameTime)
-            .sortedWith(compareBy<ScheduledFunction> { it.dueTick }.thenBy { it.id.toString() })
-            .forEach { runFunction(it.id) }
+            .sortedWith(compareBy<ScheduledFunction> { it.dueTick }.thenBy { if (profile.id == "26.3") "" else it.id.toString() })
+            .forEach { entry ->
+                val functions = if (entry.isTag) resolveFunctionTag(entry.id, null) else listOf(entry.id)
+                functions.forEach { runFunction(it) }
+            }
     }
 
     internal fun scoreMatches(
@@ -2721,21 +2844,17 @@ class DatapackSandbox(
     internal fun isCoordinateToken(raw: String): Boolean =
         raw == "~" || raw.startsWith("~") || raw.startsWith("^") || raw.toDoubleOrNull() != null
 
-    internal fun matchesBlock(pos: BlockPos, rawBlock: String, location: SourceLocation?): Boolean {
+    internal fun blockFilter(rawBlock: String, location: SourceLocation?): (SandboxBlock?, BlockPos) -> Boolean {
         val expected = parseBlockArgument(rawBlock.removePrefix("#"), location)
         val blockPredicate =
             JsonObject().also { block ->
+                if ('{' in rawBlock) block.add("nbt", expected.nbt)
                 block.addProperty("blocks", expected.id.toString().let { if (rawBlock.startsWith('#')) "#$it" else it })
                 if (expected.properties.isNotEmpty()) {
                     block.add("state", JsonObject().also { state -> expected.properties.forEach { state.addProperty(it.key, it.value) } })
                 }
             }
-        val condition =
-            JsonObject().also { root ->
-                root.addProperty("condition", "minecraft:location_check")
-                root.add("predicate", JsonObject().also { it.add("block", blockPredicate) })
-            }
-        return predicates.testElement(condition, PredicateContext(world = world, origin = Position(pos.x.toDouble(), pos.y.toDouble(), pos.z.toDouble())))
+        return { block, pos -> predicates.testBlockPredicate(block, pos, blockPredicate) }
     }
 
     internal fun parseBlockArgument(
@@ -2931,24 +3050,19 @@ class DatapackSandbox(
         raw: String,
         location: SourceLocation?,
     ): Long {
-        val suffix = raw.last()
-        val amountText = if (suffix.isLetter()) raw.dropLast(1) else raw
-        val amount =
-            amountText.toLongOrNull()
-                ?: throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid schedule time '$raw'", location)
-        val ticks =
+        val suffix = raw.lastOrNull()
+        val multiplier =
             when (suffix) {
-                't' -> amount
-                's' -> amount * 20
-                'd' -> amount * 24000
-                else ->
-                    if (suffix.isLetter()) {
-                        throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Unsupported schedule time unit '$suffix'", location)
-                    } else {
-                        amount
-                    }
+                'd' -> 24000
+                's' -> 20
+                else -> 1
             }
-        return max(1, ticks)
+        val number = if (suffix in listOf('t', 's', 'd')) raw.dropLast(1) else raw
+        val ticks = number.toDoubleOrNull()?.times(multiplier)
+        if (ticks == null || !ticks.isFinite() || ticks < 0 || ticks > Int.MAX_VALUE) {
+            throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid time '$raw'", location)
+        }
+        return Math.round(ticks)
     }
 
     private fun latestNumericOutput(outputsBefore: Int): Int? =
@@ -2992,7 +3106,7 @@ class DatapackSandbox(
             "noon" -> 6000
             "night" -> 13000
             "midnight" -> 18000
-            else -> parseLong(raw, "time value", location)
+            else -> parseTime(raw, location)
         }
 
     internal fun normalizeGameMode(raw: String, location: SourceLocation?): String =
@@ -3033,19 +3147,29 @@ class DatapackSandbox(
         return min to max
     }
 
-    internal fun inventorySlot(raw: String): Int =
-        when {
-            raw == "weapon.mainhand" || raw == "hotbar.selected" -> 0
-            raw.startsWith("container.") -> raw.substringAfter('.').toIntOrNull()?.coerceAtLeast(0) ?: 0
-            raw.startsWith("hotbar.") -> raw.substringAfter('.').toIntOrNull()?.coerceIn(0, 8) ?: 0
-            raw.startsWith("inventory.") -> raw.substringAfter('.').toIntOrNull()?.let { it + 9 } ?: 0
-            raw == "weapon.offhand" -> 40
-            raw == "armor.feet" -> 36
-            raw == "armor.legs" -> 37
-            raw == "armor.chest" -> 38
-            raw == "armor.head" -> 39
-            else -> raw.substringAfterLast('.').toIntOrNull()?.coerceAtLeast(0) ?: 0
+    internal fun inventorySlot(raw: String): Int {
+        val index = raw.substringAfterLast('.').toIntOrNull()
+        return when (raw) {
+            "weapon.mainhand", "hotbar.selected" -> 0
+            "armor.feet" -> 36
+            "armor.legs" -> 37
+            "armor.chest" -> 38
+            "armor.head" -> 39
+            "weapon.offhand" -> 40
+            else ->
+                when (raw.substringBefore('.')) {
+                    "container" -> index?.takeIf { it in 0..53 }
+                    "hotbar" -> index?.takeIf { it in 0..8 }
+                    "inventory" -> index?.takeIf { it in 0..26 }?.plus(9)
+                    else -> raw.toIntOrNull()?.takeIf { it in 0..53 }
+                } ?: throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Invalid inventory slot '$raw'")
         }
+    }
+
+    internal fun tagContains(registry: String, tag: ResourceLocation, id: ResourceLocation, seen: Set<ResourceLocation> = emptySet()): Boolean {
+        if (tag in seen) throw SandboxException(DiagnosticCode.COMMAND_ERROR, "Recursive $registry tag '$tag'")
+        return datapack.containsTagMember(profile, registry, tag, id, seen)
+    }
 
     internal fun requireSize(tokens: List<CommandToken>, size: Int, usage: String, location: SourceLocation?) {
         if (tokens.size < size) throw SandboxException(DiagnosticCode.INPUT_FORMAT, "Expected: $usage", location)

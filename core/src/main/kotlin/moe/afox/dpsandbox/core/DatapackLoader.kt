@@ -115,13 +115,17 @@ object DatapackLoader {
         }
         val key = loadCacheKey(paths, profile)
         synchronized(loadCache) {
-            loadCache[key]?.let { return it.cacheCopy() }
+            loadCache[key]?.let {
+                return it.cacheCopy().also { copy ->
+                    copy.inputs = PackInputs(paths.toList(), emptyList(), DatapackLoader::loadFunctionSources)
+                }
+            }
         }
         val datapack = loadUncached(paths, profile)
         synchronized(loadCache) {
             loadCache[key] = datapack.cacheCopy()
         }
-        return datapack
+        return datapack.also { it.inputs = PackInputs(paths.toList(), emptyList(), DatapackLoader::loadFunctionSources) }
     }
 
     private fun loadUncached(
@@ -277,7 +281,7 @@ object DatapackLoader {
                         order = index,
                     )
                 },
-        )
+        ).also { it.inputs = PackInputs(emptyList(), sources.toList()) }
     }
 
     /**
@@ -330,7 +334,7 @@ object DatapackLoader {
                             entry
                         }
                     },
-        )
+        ).also { it.inputs = PackInputs(paths.toList(), sources.toList(), DatapackLoader::loadFunctionSources) }
     }
 
     /**

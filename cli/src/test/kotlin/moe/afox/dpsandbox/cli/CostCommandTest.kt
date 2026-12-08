@@ -296,4 +296,28 @@ class CostCommandTest : RunCommandTestSupport() {
         assertEquals("ungranted", CostKnobs().forWorld(sandbox, "advancement grant Alex from demo:parent").advState)
         assertEquals(before, sandbox.snapshotString())
     }
+
+    @Test
+    fun `detailed output renders expert routing metadata when present`() {
+        val payload =
+            JsonParser
+                .parseString(
+                    """
+                    {
+                      "cycles": {"point": 322854, "std": 23550, "low_90": 288262, "high_90": 361596, "sc": 32.68},
+                      "alloc_bytes": {"point": 242925, "std": 5170, "low_90": 234710, "high_90": 251427, "sc": 121.46},
+                      "top_hotspots": [{"node": "root", "operation": "data", "node_type": "command", "cycles_share_pct": 100, "alloc_share_pct": 100}],
+                      "expert_routing": {
+                        "cycles": {"expert": "phase115_entity_nbt_cost_v1", "status": "audited_diagnostic"},
+                        "alloc_bytes": {"expert": "phase115_entity_nbt_cost_v1", "status": "audited_diagnostic"}
+                      }
+                    }
+                    """.trimIndent(),
+                ).asJsonObject
+        val output = CostEstimate(payload).detailed()
+        assertContains(
+            output,
+            "Expert routing  cycles=phase115_entity_nbt_cost_v1 [audited_diagnostic]  |  alloc_bytes=phase115_entity_nbt_cost_v1 [audited_diagnostic]",
+        )
+    }
 }
